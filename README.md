@@ -9,6 +9,11 @@ La fuente recomendada es [Overture Maps](https://overturemaps.org/): datos abier
 ![Express](https://img.shields.io/badge/Express-5-000000?logo=express&logoColor=white)
 ![OpenAPI](https://img.shields.io/badge/OpenAPI-3.1-6BA539?logo=openapiinitiative&logoColor=white)
 
+## Estructura del repositorio
+
+- **Raíz**: la API (servidor).
+- **[`client/`](client/README.md)**: Prospect Radar, la aplicación web que la usa. Tiene su propio `package.json`; arranca primero la API y después, dentro de `client/`, `npm install` y `npm run dev`.
+
 ## Contenido
 
 - [Características](#características)

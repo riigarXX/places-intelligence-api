@@ -1,0 +1,61 @@
+/*
+ * Identidad «radar»: fondo azul noche y acento verde azulado.
+ * Los colores de oportunidad, estado y marcadores viven en src/config/tiers.ts y map.ts.
+ */
+:root {
+  color-scheme: dark;
+
+  --bg: #070c11;
+  --bg-raised: #0b1219;
+  --surface: #101a23;
+  --surface-hover: #14212c;
+  --surface-sunken: #080e14;
+  --border: rgb(148 184 204 / 0.14);
+  --border-strong: rgb(148 184 204 / 0.28);
+  /* Contorno de controles: 3:1 sobre las superficies. */
+  --border-control: #4f6779;
+
+  --text: #e8f1f5;
+  --text-soft: #b6c7d1;
+  --text-muted: #8da1ae;
+
+  --accent: #2dd4bf;
+  --accent-strong: #5eead4;
+  --accent-ink: #03201c;
+  --accent-soft: rgb(45 212 191 / 0.13);
+  --accent-glow: rgb(45 212 191 / 0.35);
+  --danger: #fda4af;
+  --danger-soft: rgb(244 63 94 / 0.13);
+  --warning: #fcd34d;
+  --warning-soft: rgb(245 158 11 / 0.13);
+
+  --font: 'Inter var', Inter, 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Inter var', Inter, 'Segoe UI', system-ui, sans-serif;
+
+  --text-2xs: 0.6875rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.875rem;
+  --text-lg: 1rem;
+  --text-xl: 1.25rem;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35);
+  --shadow-raised: 0 10px 30px rgb(0 0 0 / 0.4);
+  --shadow-float: 0 18px 48px rgb(0 0 0 / 0.55);
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --sidebar-width: 440px;
+  --control-height: 36px;
+}

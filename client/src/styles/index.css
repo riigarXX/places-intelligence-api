@@ -1,0 +1,10 @@
+/* Punto de entrada único de estilos. El orden importa: tokens, base y después cada zona. */
+@import './tokens.css';
+@import './base.css';
+@import './layout.css';
+@import './search.css';
+@import './results.css';
+@import './pipeline.css';
+@import './national.css';
+@import './map.css';
+@import './responsive.css';
