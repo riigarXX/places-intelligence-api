@@ -3,6 +3,7 @@ export type DomainErrorCode =
   | 'ADDRESS_NOT_FOUND'
   | 'BUSINESS_PROVIDER_UNAVAILABLE'
   | 'GEOCODING_PROVIDER_UNAVAILABLE'
+  | 'NATIONAL_DATA_UNAVAILABLE'
   | 'PROVIDER_TIMEOUT';
 
 /** El mensaje se muestra al cliente: nunca debe contener detalles internos (van en `cause`). */
@@ -44,6 +45,14 @@ export class GeocodingProviderUnavailableError extends DomainError {
 
   constructor(options?: { cause?: unknown }) {
     super('El servicio de geocodificación no está disponible. Inténtalo de nuevo en unos minutos.', options);
+  }
+}
+
+export class NationalDataUnavailableError extends DomainError {
+  readonly code = 'NATIONAL_DATA_UNAVAILABLE';
+
+  constructor() {
+    super('No hay datos nacionales descargados. Ejecuta "npm run data:download -- espana" y reinicia el servidor.');
   }
 }
 

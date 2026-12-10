@@ -39,6 +39,10 @@ La fuente recomendada es [Overture Maps](https://overturemaps.org/): datos abier
 
 `/api/v1/leads` ordena los negocios de una zona según su interés como **clientes de páginas web y presencia digital**, con una puntuación de 0 a 100 y los motivos de cada una. Ver [cómo se puntúa](#get-apiv1leads).
 
+### Empresas de toda España
+
+`/api/v1/national` devuelve hasta 300 empresas del país que tienen **todos los datos de contacto**: dirección completa, teléfono, email, web propia y redes sociales. Ver [el endpoint](#get-apiv1national).
+
 ### Datos de cada negocio
 
 | Campo | Contenido |
@@ -104,6 +108,7 @@ git clone https://github.com/riigarXX/places-intelligence-api.git
 cd places-intelligence-api
 npm install
 npm run data:download -- madrid   # recomendado: unos 20 MB, tarda alrededor de un minuto
+npm run data:download -- espana   # solo para /api/v1/national: unos 25 MB, tarda unos 4 minutos
 npm run dev
 ```
 
@@ -124,7 +129,7 @@ npm start
 
 ### Docker
 
-La imagen incluye los datos de Overture de la zona `madrid`, que se descargan al construirla (alrededor de un minuto).
+La imagen incluye los datos de Overture de la zona `madrid` y las [empresas de España](#get-apiv1national), que se descargan al construirla (unos minutos).
 
 ```bash
 docker build -t places-intelligence-api .
@@ -232,6 +237,12 @@ npm run data:download -- --bbox=2.05,41.30,2.25,41.48 --name=barcelona
 
 Puedes tener varias zonas descargadas a la vez. Sin las dependencias de desarrollo, usa `node dist/cli/download-data.js madrid`.
 
+Los datos nacionales se descargan aparte, en `data/overture/national/espana.parquet`, y solo los usa [`/api/v1/national`](#get-apiv1national):
+
+```bash
+npm run data:download -- espana
+```
+
 #### Actualizar
 
 Overture publica una versión nueva cada mes y [solo conserva las de los últimos 60 días](https://docs.overturemaps.org/release-calendar/). Para actualizar, indica la versión y reinicia el servidor:
@@ -334,6 +345,7 @@ El servidor lee `.env` al arrancar desde la carpeta actual. Las variables ya def
 |---|---|
 | `GET /api/v1/businesses/nearby` | Negocios cercanos. |
 | `GET /api/v1/leads` | Ranking de clientes potenciales. |
+| `GET /api/v1/national` | Empresas de España con todos los datos de contacto. |
 | `GET /api/v1/categories` | Categorías disponibles. |
 | `GET /health` | Estado del servicio. |
 | `GET /docs` | Documentación interactiva. |
@@ -516,6 +528,64 @@ Ejemplo con datos ficticios:
 
 > Los resultados incluyen datos de contacto que pueden ser personales (autónomos). Si los usas para captación comercial, cumple el RGPD y la normativa sobre comunicaciones comerciales.
 
+### `GET /api/v1/national`
+
+Las primeras empresas de toda España que tienen la **ficha completa**. No necesita ubicación.
+
+```text
+http://localhost:3000/api/v1/national
+http://localhost:3000/api/v1/national?category=hotel&limit=50
+```
+
+| Parámetro | Tipo | Por defecto | Descripción |
+|---|---|---|---|
+| `limit` | entero (1-300) | `300` | Máximo de empresas. |
+| `category` | texto | — | Una de las [categorías](#get-apiv1categories). |
+
+Requiere haber descargado los datos nacionales y reiniciado el servidor; si no, responde `503` con el código `NATIONAL_DATA_UNAVAILABLE`:
+
+```bash
+npm run data:download -- espana
+```
+
+Funciona con cualquier `BUSINESS_PROVIDER`, porque siempre consulta ese fichero. Con la versión 2026-11-18.0 contiene unas 259.000 empresas (25 MB), de las que unas 190.000 superan la confianza mínima por defecto; la descarga tarda unos 4 minutos según la conexión.
+
+#### Qué empresas entran
+
+- Tienen **todos** estos datos: nombre, categoría, calle, código postal, localidad, teléfono, email, web propia y al menos una red social (Facebook, Instagram, X, TikTok, YouTube o LinkedIn). Empleados, horario y valoración no existen en Overture.
+- La web no puede ser un perfil de red social ni una página de un tercero (WhatsApp, Linktree, Tripadvisor, Booking, acortadores, etc.).
+- Su dirección es de España (península, islas, Ceuta y Melilla) y no constan como cerradas.
+- Superan `OVERTURE_MIN_CONFIDENCE`.
+- **Una sola ficha por dominio web**, la de mayor confianza, para que una cadena no ocupe toda la lista. Las webs alojadas en un dominio compartido (`sites.google.com`, `*.wixsite.com`, `*.business.site`…) cuentan como empresas distintas.
+
+El orden es la confianza de Overture en que la empresa existe, de mayor a menor. No mide tamaño, facturación ni popularidad.
+
+#### Respuesta
+
+Ejemplo con datos ficticios:
+
+```json
+{
+  "meta": { "total": 12345, "returned": 1, "attribution": "..." },
+  "data": [
+    {
+      "rank": 1,
+      "name": "Hotel Ejemplo",
+      "category": "hotel",
+      "address": "Calle de Ejemplo, 1, 28004 Madrid",
+      "phone": "+34910000000",
+      "email": "info@hotel.example.com",
+      "website": "https://hotel.example.com/",
+      "socialMedia": { "facebook": "https://www.facebook.com/ejemplo" },
+      "coordinates": { "lat": 40.4289, "lng": -3.7027 },
+      "mapUrl": "https://www.openstreetmap.org/?mlat=40.4289&mlon=-3.7027#map=19/40.4289/-3.7027"
+    }
+  ]
+}
+```
+
+`meta.total` cuenta las empresas disponibles con el filtro de categoría, antes de aplicar `limit`. Las coordenadas pueden ser aproximadas (por ejemplo, el centro de la localidad) cuando la fuente no sabe situar la dirección.
+
 ### `GET /api/v1/categories`
 
 Devuelve `{ "data": [{ "id": "restaurant", "name": "Restaurantes" }, ...] }`.
@@ -593,6 +663,7 @@ Todos los errores siguen [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457), con
 | `INTERNAL_ERROR` | 500 | Error inesperado. | Revisa los logs con el `requestId`. |
 | `BUSINESS_PROVIDER_UNAVAILABLE` | 502 | El proveedor falla, está saturado o rechaza la petición (cuota o clave). | Reintenta más tarde; revisa los logs. |
 | `GEOCODING_PROVIDER_UNAVAILABLE` | 502 | Nominatim falla o hay demasiadas direcciones en cola. | Reintenta, o usa `lat`/`lng`. |
+| `NATIONAL_DATA_UNAVAILABLE` | 503 | No se han descargado los datos nacionales. Solo en `/api/v1/national`. | Ejecuta `npm run data:download -- espana` y reinicia. |
 | `PROVIDER_TIMEOUT` | 504 | Un servicio externo tarda demasiado. | Reduce `radius`, indica `category` o reintenta. |
 
 ## Arquitectura
@@ -644,6 +715,7 @@ Para añadir otra fuente de datos basta con implementar `BusinessProvider` y reg
 |---|---|
 | `npm run dev` | Servidor con recarga automática. |
 | `npm run data:download -- madrid` | Descarga los datos de Overture de una zona. |
+| `npm run data:download -- espana` | Descarga las empresas de España con la ficha completa. |
 | `npm run typecheck` | Comprueba los tipos. |
 | `npm test` | Ejecuta los tests. |
 | `npm run build` | Compila a `dist/`. |

@@ -13,7 +13,8 @@ import { boundingBoxAround, contains, type Dataset } from './overture-dataset.js
 
 const text = z.string().nullable();
 
-const rowSchema = z.object({
+/** Columnas comunes a los ficheros locales. */
+export const rowSchema = z.object({
   id: z.string(),
   name: z.string(),
   category: z.string(),
@@ -122,7 +123,7 @@ export class OvertureBusinessProvider implements BusinessProvider {
   }
 }
 
-function toCandidate(row: Row): BusinessCandidate {
+export function toCandidate(row: Row): BusinessCandidate {
   const website = toWebUrl(row.website ?? undefined);
   const city = [row.postcode, row.locality].filter(Boolean).join(' ');
 

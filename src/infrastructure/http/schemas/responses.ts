@@ -60,6 +60,15 @@ export const nearbyResponseSchema = z
 
 export type NearbyResponse = z.infer<typeof nearbyResponseSchema>;
 
+const socialProfilesSchema = z.object({
+  facebook: z.string().optional(),
+  instagram: z.string().optional(),
+  twitter: z.string().optional(),
+  tiktok: z.string().optional(),
+  youtube: z.string().optional(),
+  linkedin: z.string().optional(),
+});
+
 export const leadSchema = z
   .object({
     rank: z.number().int().openapi({ description: 'Posición en el ranking, desde 1.' }),
@@ -78,15 +87,7 @@ export const leadSchema = z
     phone: nullableString(),
     email: nullableString(),
     website: nullableString().openapi({ description: 'Web propia; los perfiles de redes sociales no cuentan.' }),
-    socialMedia: z
-      .object({
-        facebook: z.string().optional(),
-        instagram: z.string().optional(),
-        twitter: z.string().optional(),
-        tiktok: z.string().optional(),
-        youtube: z.string().optional(),
-        linkedin: z.string().optional(),
-      })
+    socialMedia: socialProfilesSchema
       .nullable()
       .openapi({ description: 'Solo cuando falta teléfono o email, como vía alternativa de contacto.' }),
     mapUrl: z.string(),
@@ -98,6 +99,39 @@ export const leadsResponseSchema = z
   .openapi('LeadsResponse');
 
 export type LeadsResponse = z.infer<typeof leadsResponseSchema>;
+
+export const companySchema = z
+  .object({
+    rank: z.number().int().openapi({ description: 'Posición en la lista, desde 1.' }),
+    name: z.string(),
+    category: z.enum([...CATEGORY_IDS, 'other']),
+    address: z.string().openapi({ example: 'Calle de Ejemplo, 1, 28004 Madrid' }),
+    phone: z.string(),
+    email: z.string(),
+    website: z.string().openapi({
+      description: 'Web propia, sin parámetros de seguimiento.',
+      example: 'https://www.example.com/',
+    }),
+    socialMedia: socialProfilesSchema.openapi({ description: 'Al menos una red; solo aparecen las que constan.' }),
+    coordinates: coordinatesSchema('Posición de la empresa.'),
+    mapUrl: z.string(),
+  })
+  .openapi('Company');
+
+export const nationalResponseSchema = z
+  .object({
+    meta: z.object({
+      total: z.number().int().openapi({
+        description: 'Empresas con la ficha completa que cumplen el filtro, antes de `limit`.',
+      }),
+      returned: z.number().int(),
+      attribution: z.string(),
+    }),
+    data: z.array(companySchema),
+  })
+  .openapi('NationalCompaniesResponse');
+
+export type NationalResponse = z.infer<typeof nationalResponseSchema>;
 
 export const categoriesResponseSchema = z
   .object({ data: z.array(z.object({ id: z.enum(CATEGORY_IDS), name: z.string() })) })

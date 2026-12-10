@@ -3,6 +3,7 @@ import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { FindLeads } from '../src/application/use-cases/find-leads.js';
 import { ListCategories } from '../src/application/use-cases/list-categories.js';
+import { ListNationalCompanies } from '../src/application/use-cases/list-national-companies.js';
 import {
   BusinessProviderUnavailableError,
   GeocodingProviderUnavailableError,
@@ -26,6 +27,9 @@ function setup({ maxRequests = 1000, apiKeys = [] as string[], logger = createLo
       findLeads: new FindLeads({
         businessProvider: { name: 'osm', attribution: '© OpenStreetMap', search: doubles.search },
         geocoder: { geocode: doubles.geocode },
+      }),
+      listNationalCompanies: new ListNationalCompanies({
+        companyDirectory: { attribution: 'Overture', find: async () => ({ total: 0, companies: [] }) },
       }),
       listCategories: new ListCategories(),
     },
@@ -317,7 +321,7 @@ describe('autenticación con API_KEYS', () => {
     const { body } = await request(secured().app).get('/openapi.json');
 
     expect(body.components.securitySchemes.ApiKey).toEqual({ type: 'apiKey', in: 'header', name: 'X-API-Key' });
-    for (const path of [NEARBY, CATEGORIES]) {
+    for (const path of [NEARBY, '/api/v1/national', CATEGORIES]) {
       expect(body.paths[path].get.security).toEqual([{ ApiKey: [] }]);
       expect(body.paths[path].get.responses).toHaveProperty('401');
     }
@@ -452,6 +456,7 @@ describe('otras rutas', () => {
     expect(Object.keys(response.body.paths)).toEqual([
       '/api/v1/businesses/nearby',
       '/api/v1/leads',
+      '/api/v1/national',
       '/api/v1/categories',
       '/health',
     ]);

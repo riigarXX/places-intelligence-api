@@ -1,11 +1,16 @@
 import { parseArgs } from 'node:util';
 import { loadOvertureSettings } from '../infrastructure/config/env.js';
-import type { BoundingBox } from '../infrastructure/providers/overture/overture-dataset.js';
+import { NATIONAL_AREA, type BoundingBox } from '../infrastructure/providers/overture/overture-dataset.js';
 import { downloadArea, NAMED_AREAS, overtureSource } from '../infrastructure/providers/overture/overture-downloader.js';
+import {
+  downloadNationalCompanies,
+  SPAIN_BBOX,
+} from '../infrastructure/providers/overture/overture-national-downloader.js';
 
 const USAGE = `Descarga los negocios de Overture Maps de una zona.
 
   npm run data:download -- madrid
+  npm run data:download -- ${NATIONAL_AREA}    (empresas de España con la ficha completa)
   npm run data:download -- --bbox=minLng,minLat,maxLng,maxLat --name=mi-zona
 
 Opciones:
@@ -55,7 +60,8 @@ async function main(): Promise<void> {
   if (!/^\d{4}-\d{2}-\d{2}\.\d+$/.test(release)) throw new Error(`Versión de Overture no válida: ${release}`);
 
   const area = values.bbox ? (values.name ?? areaName ?? 'custom') : areaName!;
-  const bbox = values.bbox ? parseBoundingBox(values.bbox) : NAMED_AREAS[area];
+  const national = !values.bbox && area === NATIONAL_AREA;
+  const bbox = values.bbox ? parseBoundingBox(values.bbox) : national ? SPAIN_BBOX : NAMED_AREAS[area];
   if (!bbox) throw new Error(`Zona desconocida: "${area}".\n\n${USAGE}`);
 
   console.log(`Zona "${area}" (${Object.values(bbox).join(', ')}), Overture ${release}`);
@@ -64,14 +70,15 @@ async function main(): Promise<void> {
   const heartbeat = setInterval(() => console.log(`  ...en curso (${elapsed()})`), 20_000);
 
   try {
-    const result = await downloadArea({
-      area,
-      bbox,
+    const options = {
       release,
       directory: settings.OVERTURE_DATA_DIR,
       source: overtureSource(release),
-      onProgress: (message) => console.log(`[${elapsed()}] ${message}`),
-    });
+      onProgress: (message: string) => console.log(`[${elapsed()}] ${message}`),
+    };
+    const result = national
+      ? await downloadNationalCompanies(options)
+      : await downloadArea({ ...options, area, bbox });
     console.log(
       `Listo en ${elapsed()}: ${result.places} negocios, ${(result.bytes / 1024 / 1024).toFixed(1)} MB en ${result.file}`,
     );

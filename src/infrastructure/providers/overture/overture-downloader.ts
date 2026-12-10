@@ -1,6 +1,6 @@
 import { mkdir, rename, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { DuckDBInstance } from '@duckdb/node-api';
+import { DuckDBInstance, type DuckDBConnection } from '@duckdb/node-api';
 import { categorySql } from './overture-categories.js';
 import {
   DATASET_FORMAT_VERSION,
@@ -18,7 +18,7 @@ export function overtureSource(release: string): string {
   return `s3://overturemaps-us-west-2/release/${release}/theme=places/type=place/*`;
 }
 
-const SOCIAL_URL = String.raw`^(https?://)?([a-z0-9-]+\.)*(facebook\.com|fb\.com|fb\.me|instagram\.com|twitter\.com|x\.com|tiktok\.com|youtube\.com|youtu\.be|linkedin\.com)([/?#:]|$)`;
+export const SOCIAL_URL = String.raw`^(https?://)?([a-z0-9-]+\.)*(facebook\.com|fb\.com|fb\.me|instagram\.com|twitter\.com|x\.com|tiktok\.com|youtube\.com|youtu\.be|linkedin\.com)([/?#:]|$)`;
 const WEB_URL = String.raw`^(https?://)?[^\s/?#:@]+\.[^\s/?#:@]+(:\d+)?([/?#]\S*)?$`;
 
 /**
@@ -44,13 +44,39 @@ export interface DownloadResult {
   bytes: number;
 }
 
-const sqlString = (value: string) => `'${value.replaceAll("'", "''")}'`;
+export const sqlString = (value: string) => `'${value.replaceAll("'", "''")}'`;
+
+/** Lo que distingue una descarga de otra; la normalización es común. */
+export interface Extraction {
+  /** Condición sobre el esquema de origen, además del rectángulo. */
+  sourceFilter?: string;
+  /** Depura la tabla `places`, ya normalizada. */
+  refine: (connection: DuckDBConnection) => Promise<unknown>;
+  /** Orden de las filas en el fichero. */
+  orderBy: string;
+}
+
+const AREA_EXTRACTION: Extraction = {
+  refine: (connection) =>
+    connection.run(
+      `DELETE FROM places WHERE (round(lat, 4), round(lng, 4)) IN (
+         SELECT (round(lat, 4), round(lng, 4)) FROM places
+         GROUP BY ALL
+         HAVING count(DISTINCT postcode) >= ${FALLBACK_COORDINATE_POSTCODES}
+       )`,
+    ),
+  // Ordenar por franjas permite a DuckDB saltarse la mayor parte del fichero en cada búsqueda.
+  orderBy: 'floor(lat * 100), lng',
+};
 
 /**
  * Extrae una zona de Overture Places a un parquet local ya normalizado. Se escribe en un fichero
  * temporal y se renombra al final, así una descarga interrumpida no deja datos a medias.
  */
-export async function downloadArea(options: DownloadOptions): Promise<DownloadResult> {
+export async function downloadArea(
+  options: DownloadOptions,
+  extraction: Extraction = AREA_EXTRACTION,
+): Promise<DownloadResult> {
   const { area, bbox, release, directory, source, onProgress = () => {} } = options;
   // El nombre acaba en una ruta de fichero.
   if (!/^[a-z0-9_-]+$/.test(area)) throw new Error(`Nombre de zona no válido: "${area}"`);
@@ -75,7 +101,8 @@ export async function downloadArea(options: DownloadOptions): Promise<DownloadRe
        SELECT id, names, taxonomy, basic_category, confidence, operating_status,
               websites, socials, phones, emails, addresses, brand, bbox
        FROM read_parquet($source)
-       WHERE bbox.xmin BETWEEN $minLng AND $maxLng AND bbox.ymin BETWEEN $minLat AND $maxLat`,
+       WHERE bbox.xmin BETWEEN $minLng AND $maxLng AND bbox.ymin BETWEEN $minLat AND $maxLat
+         AND (${extraction.sourceFilter ?? 'true'})`,
       { source, ...bbox },
     );
 
@@ -109,13 +136,7 @@ export async function downloadArea(options: DownloadOptions): Promise<DownloadRe
        )
        WHERE name <> '' AND category <> 'other'`,
     );
-    await connection.run(
-      `DELETE FROM places WHERE (round(lat, 4), round(lng, 4)) IN (
-         SELECT (round(lat, 4), round(lng, 4)) FROM places
-         GROUP BY ALL
-         HAVING count(DISTINCT postcode) >= ${FALLBACK_COORDINATE_POSTCODES}
-       )`,
-    );
+    await extraction.refine(connection);
 
     const reader = await connection.runAndReadAll('SELECT count(*) AS places FROM places');
     const places = Number(reader.getRowObjectsJson()[0]?.['places']);
@@ -129,9 +150,8 @@ export async function downloadArea(options: DownloadOptions): Promise<DownloadRe
       bbox,
       downloadedAt: new Date().toISOString(),
     };
-    // Ordenar por franjas permite a DuckDB saltarse la mayor parte del fichero en cada búsqueda.
     await connection.run(
-      `COPY (SELECT * FROM places ORDER BY floor(lat * 100), lng)
+      `COPY (SELECT * FROM places ORDER BY ${extraction.orderBy})
        TO ${sqlString(temporary)}
        (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 5000,
         KV_METADATA { ${DATASET_METADATA_KEY}: ${sqlString(JSON.stringify(metadata))} })`,

@@ -4,6 +4,7 @@ import type { Cache } from './application/ports/cache.js';
 import { FindLeads } from './application/use-cases/find-leads.js';
 import { FindNearbyBusinesses } from './application/use-cases/find-nearby-businesses.js';
 import { ListCategories } from './application/use-cases/list-categories.js';
+import { ListNationalCompanies } from './application/use-cases/list-national-companies.js';
 import { InMemoryCache } from './infrastructure/cache/in-memory-cache.js';
 import { ConfigurationError, type Env } from './infrastructure/config/env.js';
 import type { Logger } from './infrastructure/logging/logger.js';
@@ -13,28 +14,35 @@ import { GooglePlacesBusinessProvider } from './infrastructure/providers/google-
 import { NominatimGeocoder } from './infrastructure/providers/nominatim/nominatim-geocoder.js';
 import { OverpassBusinessProvider } from './infrastructure/providers/overpass/overpass-business-provider.js';
 import { OvertureBusinessProvider } from './infrastructure/providers/overture/overture-business-provider.js';
-import { loadDatasets } from './infrastructure/providers/overture/overture-dataset.js';
+import { OvertureCompanyDirectory } from './infrastructure/providers/overture/overture-company-directory.js';
+import { loadDatasets, NATIONAL_AREA, nationalDirectory } from './infrastructure/providers/overture/overture-dataset.js';
 import { WikidataEmployeeDataProvider } from './infrastructure/providers/wikidata/wikidata-employee-data-provider.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-async function createOvertureProvider(env: Env, cache: Cache, logger: Logger): Promise<BusinessProvider> {
-  const database = await DuckDBInstance.create(
-    ':memory:',
-    env.DUCKDB_MEMORY_LIMIT ? { memory_limit: env.DUCKDB_MEMORY_LIMIT } : {},
-  );
+async function readDatasets(database: DuckDBInstance, directory: string, logger: Logger) {
   const connection = await database.connect();
-  const datasets = await loadDatasets(connection, env.OVERTURE_DATA_DIR, (file, error) =>
+  const datasets = await loadDatasets(connection, directory, (file, error) =>
     logger.warn({ err: error, file }, 'Fichero de Overture no reconocido; descárgalo de nuevo'),
   );
   connection.closeSync();
+  for (const { area, release, bbox } of datasets) logger.info({ area, release, bbox }, 'Datos de Overture cargados');
+  return datasets;
+}
+
+async function createOvertureProvider(
+  env: Env,
+  database: DuckDBInstance,
+  cache: Cache,
+  logger: Logger,
+): Promise<BusinessProvider> {
+  const datasets = await readDatasets(database, env.OVERTURE_DATA_DIR, logger);
 
   if (datasets.length === 0) {
     throw new ConfigurationError(
       `No hay datos de Overture en "${env.OVERTURE_DATA_DIR}". Descárgalos con: npm run data:download -- madrid`,
     );
   }
-  for (const { area, release, bbox } of datasets) logger.info({ area, release, bbox }, 'Datos de Overture cargados');
 
   const fallbackName = env.GEOAPIFY_API_KEY ? 'geoapify' : 'osm';
   return new CoverageFallbackProvider(
@@ -81,10 +89,23 @@ export async function createContainer(env: Env, logger: Logger) {
   const cache = new InMemoryCache(env.CACHE_MAX_ENTRIES);
   // Direcciones y plantillas cambian muy poco: se guardan un día, salvo que la caché esté desactivada.
   const longTtlMs = env.CACHE_TTL_SECONDS === 0 ? 0 : DAY_MS;
+  // Compartida, para que el límite de memoria cubra todas las consultas.
+  const database = await DuckDBInstance.create(
+    ':memory:',
+    env.DUCKDB_MEMORY_LIMIT ? { memory_limit: env.DUCKDB_MEMORY_LIMIT } : {},
+  );
   const businessProvider =
     env.BUSINESS_PROVIDER === 'overture'
-      ? await createOvertureProvider(env, cache, logger)
+      ? await createOvertureProvider(env, database, cache, logger)
       : createRemoteProvider(env, cache, env.BUSINESS_PROVIDER);
+
+  // Los datos nacionales son independientes del proveedor de búsqueda y opcionales.
+  const nationalDatasets = await readDatasets(database, nationalDirectory(env.OVERTURE_DATA_DIR), logger);
+  const companyDirectory = new OvertureCompanyDirectory(
+    database,
+    nationalDatasets.find((dataset) => dataset.area === NATIONAL_AREA),
+    env.OVERTURE_MIN_CONFIDENCE,
+  );
 
   const geocoder = new NominatimGeocoder(
     {
@@ -117,6 +138,7 @@ export async function createContainer(env: Env, logger: Logger) {
         onEmployeeLookupError: (error) => logger.warn({ err: error }, 'No se pudieron consultar los empleados'),
       }),
       findLeads: new FindLeads({ businessProvider, geocoder }),
+      listNationalCompanies: new ListNationalCompanies({ companyDirectory }),
       listCategories: new ListCategories(),
     },
   };

@@ -1,11 +1,12 @@
 import { OpenApiGeneratorV31, OpenAPIRegistry } from '@asteasolutions/zod-to-openapi';
 import { buildProblem, ERROR_CATALOG, type ErrorCode } from '../error-catalog.js';
 import { API_KEY_HEADER } from '../middlewares/api-key.js';
-import { leadsQuerySchema, nearbyQuerySchema } from '../schemas/nearby-query.js';
+import { leadsQuerySchema, nationalQuerySchema, nearbyQuerySchema } from '../schemas/nearby-query.js';
 import {
   categoriesResponseSchema,
   healthResponseSchema,
   leadsResponseSchema,
+  nationalResponseSchema,
   nearbyResponseSchema,
   problemSchema,
 } from '../schemas/responses.js';
@@ -96,6 +97,31 @@ export function buildOpenApiDocument({ requiresApiKey = false } = {}) {
     responses: {
       200: { description: 'Clientes potenciales, del mejor al peor.', content: jsonContent(leadsResponseSchema) },
       ...problemResponses(searchErrors, '/api/v1/leads'),
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/national',
+    tags: ['Negocios'],
+    summary: 'Empresas de España con la ficha completa',
+    description:
+      'Empresas de toda España que tienen nombre, categoría, dirección (calle, código postal y localidad), teléfono, email, web propia y al menos una red social. Se ordenan por la confianza de Overture en que existen, de mayor a menor, y hay una sola por dominio web. No requiere ubicación y usa los datos nacionales descargados, sea cual sea el proveedor de búsqueda.',
+    request: { query: nationalQuerySchema },
+    ...security,
+    responses: {
+      200: { description: 'Empresas, de más a menos fiable.', content: jsonContent(nationalResponseSchema) },
+      ...problemResponses(
+        [
+          'VALIDATION_FAILED',
+          ...authErrors,
+          'RATE_LIMIT_EXCEEDED',
+          'INTERNAL_ERROR',
+          'BUSINESS_PROVIDER_UNAVAILABLE',
+          'NATIONAL_DATA_UNAVAILABLE',
+        ],
+        '/api/v1/national',
+      ),
     },
   });
 

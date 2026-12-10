@@ -31,6 +31,14 @@ export interface Dataset extends DatasetMetadata {
   file: string;
 }
 
+/** Zona de la descarga nacional de empresas con la ficha completa. */
+export const NATIONAL_AREA = 'espana';
+
+/** En una subcarpeta: la búsqueda por cercanía no debe tomar este fichero como una zona completa. */
+export function nationalDirectory(directory: string): string {
+  return join(directory, 'national');
+}
+
 function parquetFiles(directory: string): string[] {
   if (!existsSync(directory)) return [];
   return readdirSync(directory)

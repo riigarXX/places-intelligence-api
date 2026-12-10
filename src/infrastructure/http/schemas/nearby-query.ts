@@ -1,6 +1,7 @@
 import { CATEGORY_IDS } from '../../../domain/category.js';
 import type { FindLeadsInput } from '../../../application/use-cases/find-leads.js';
 import type { FindNearbyBusinessesInput } from '../../../application/use-cases/find-nearby-businesses.js';
+import { MAX_COMPANIES, type CompanyQuery } from '../../../application/ports/company-directory.js';
 import type { LocationInput } from '../../../application/use-cases/resolve-location.js';
 import type { FieldError } from '../error-catalog.js';
 import { HttpError } from '../http-errors.js';
@@ -8,6 +9,7 @@ import { z } from './zod.js';
 
 export const RADIUS = { default: 500, min: 1, max: 5000 } as const;
 export const LIMIT = { default: 20, min: 1, max: 50 } as const;
+export const NATIONAL_LIMIT = { default: MAX_COMPANIES, min: 1, max: MAX_COMPANIES } as const;
 
 const DECIMAL = /^-?\d+(\.\d+)?$/;
 
@@ -124,6 +126,19 @@ export const leadsQuerySchema = z
   })
   .superRefine(checkLocation);
 
+export const nationalQuerySchema = z.strictObject({
+  category: searchFields.category,
+  limit: numeric(integerBetween(NATIONAL_LIMIT.min, NATIONAL_LIMIT.max))
+    .default(NATIONAL_LIMIT.default)
+    .openapi({
+      type: 'integer',
+      minimum: NATIONAL_LIMIT.min,
+      maximum: NATIONAL_LIMIT.max,
+      default: NATIONAL_LIMIT.default,
+      description: 'Número máximo de empresas.',
+    }),
+});
+
 function parse<T>(schema: z.ZodType<T>, query: unknown): T {
   const parsed = schema.safeParse(query);
   if (!parsed.success) {
@@ -152,4 +167,8 @@ export function parseLeadsQuery(query: unknown): FindLeadsInput {
   const data = parse(leadsQuerySchema, query);
   const { radius, category, minScore, limit } = data;
   return { location: toLocation(data), radiusMeters: radius, category, minScore, limit };
+}
+
+export function parseNationalQuery(query: unknown): CompanyQuery {
+  return parse(nationalQuerySchema, query);
 }

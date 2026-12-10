@@ -56,6 +56,11 @@ export const ERROR_CATALOG: Record<ErrorCode, ErrorDefinition> = {
     title: 'Geocodificación no disponible',
     detail: 'El servicio de geocodificación no está disponible. Inténtalo de nuevo en unos minutos.',
   },
+  NATIONAL_DATA_UNAVAILABLE: {
+    status: 503,
+    title: 'Datos nacionales no disponibles',
+    detail: 'No hay datos nacionales descargados. Ejecuta "npm run data:download -- espana" y reinicia el servidor.',
+  },
   PROVIDER_TIMEOUT: {
     status: 504,
     title: 'Tiempo de espera agotado',
