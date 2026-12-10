@@ -1,12 +1,10 @@
 import { UNKNOWN_EMPLOYEES, type Business, type Employees } from '../../domain/business.js';
 import type { CategoryId } from '../../domain/category.js';
 import { distanceInMeters, type Coordinates } from '../../domain/coordinates.js';
-import { AddressNotFoundError, LocationRequiredError } from '../../domain/errors.js';
 import type { BusinessCandidate, BusinessProvider, ProviderName } from '../ports/business-provider.js';
 import type { EmployeeDataProvider } from '../ports/employee-data-provider.js';
 import type { Geocoder } from '../ports/geocoder.js';
-
-export type LocationInput = { coordinates: Coordinates } | { address: string };
+import { resolveLocation, type LocationInput } from './resolve-location.js';
 
 export interface FindNearbyBusinessesInput {
   location?: LocationInput | undefined;
@@ -40,7 +38,7 @@ export class FindNearbyBusinesses {
   constructor(private readonly deps: FindNearbyBusinessesDependencies) {}
 
   async execute(input: FindNearbyBusinessesInput): Promise<FindNearbyBusinessesResult> {
-    const { center, resolvedAddress } = await this.resolveLocation(input.location);
+    const { center, resolvedAddress } = await resolveLocation(this.deps.geocoder, input.location);
     const query = {
       center,
       radiusMeters: input.radiusMeters,
@@ -72,15 +70,6 @@ export class FindNearbyBusinesses {
       attribution: provider.attribution,
       businesses: await this.withEmployees(matches.slice(0, input.limit)),
     };
-  }
-
-  private async resolveLocation(location: LocationInput | undefined) {
-    if (!location) throw new LocationRequiredError();
-    if ('coordinates' in location) return { center: location.coordinates, resolvedAddress: null };
-
-    const geocoded = await this.deps.geocoder.geocode(location.address);
-    if (!geocoded) throw new AddressNotFoundError();
-    return { center: geocoded.coordinates, resolvedAddress: geocoded.displayName };
   }
 
   private async withEmployees(candidates: LocatedCandidate[]): Promise<Business[]> {

@@ -1,5 +1,7 @@
 import { CATEGORY_IDS } from '../../../domain/category.js';
-import type { FindNearbyBusinessesInput, LocationInput } from '../../../application/use-cases/find-nearby-businesses.js';
+import type { FindLeadsInput } from '../../../application/use-cases/find-leads.js';
+import type { FindNearbyBusinessesInput } from '../../../application/use-cases/find-nearby-businesses.js';
+import type { LocationInput } from '../../../application/use-cases/resolve-location.js';
 import type { FieldError } from '../error-catalog.js';
 import { HttpError } from '../http-errors.js';
 import { z } from './zod.js';
@@ -27,34 +29,73 @@ function integerBetween(min: number, max: number) {
   return z.number({ error: message }).int(message).min(min, message).max(max, message);
 }
 
+const searchFields = {
+  lat: numeric(between(-90, 90))
+    .optional()
+    .openapi({ type: 'number', minimum: -90, maximum: 90, example: 40.4168, description: 'Latitud. Requiere `lng`.' }),
+  lng: numeric(between(-180, 180))
+    .optional()
+    .openapi({ type: 'number', minimum: -180, maximum: 180, example: -3.7038, description: 'Longitud. Requiere `lat`.' }),
+  address: z
+    .string({ error: 'Debe ser un único texto.' })
+    .trim()
+    .min(3, 'Debe tener al menos 3 caracteres.')
+    .max(200, 'Debe tener como máximo 200 caracteres.')
+    .optional()
+    .openapi({ description: 'Dirección a buscar. Alternativa a `lat` y `lng`.' }),
+  radius: numeric(integerBetween(RADIUS.min, RADIUS.max))
+    .default(RADIUS.default)
+    .openapi({
+      type: 'integer',
+      minimum: RADIUS.min,
+      maximum: RADIUS.max,
+      default: RADIUS.default,
+      description: 'Radio de búsqueda en metros.',
+    }),
+  category: z
+    .enum(CATEGORY_IDS, { error: `Categoría desconocida. Valores admitidos: ${CATEGORY_IDS.join(', ')}.` })
+    .optional()
+    .openapi({ description: 'Filtra por categoría (ver `/api/v1/categories`).' }),
+};
+
+const limitField = numeric(integerBetween(LIMIT.min, LIMIT.max))
+  .default(LIMIT.default)
+  .openapi({
+    type: 'integer',
+    minimum: LIMIT.min,
+    maximum: LIMIT.max,
+    default: LIMIT.default,
+    description: 'Número máximo de resultados. Con Google nunca se superan 20.',
+  });
+
+interface LocationQuery {
+  lat?: number | undefined;
+  lng?: number | undefined;
+  address?: string | undefined;
+}
+
+function checkLocation(query: LocationQuery, context: z.RefinementCtx) {
+  const hasLat = query.lat !== undefined;
+  const hasLng = query.lng !== undefined;
+  if (hasLat !== hasLng) {
+    context.addIssue({
+      code: 'custom',
+      path: [hasLat ? 'lng' : 'lat'],
+      message: '"lat" y "lng" deben enviarse juntos.',
+    });
+  }
+  if (query.address !== undefined && (hasLat || hasLng)) {
+    context.addIssue({
+      code: 'custom',
+      path: ['address'],
+      message: 'Usa "address" o bien "lat" y "lng", pero no ambos.',
+    });
+  }
+}
+
 export const nearbyQuerySchema = z
   .strictObject({
-    lat: numeric(between(-90, 90))
-      .optional()
-      .openapi({ type: 'number', minimum: -90, maximum: 90, example: 40.4168, description: 'Latitud. Requiere `lng`.' }),
-    lng: numeric(between(-180, 180))
-      .optional()
-      .openapi({ type: 'number', minimum: -180, maximum: 180, example: -3.7038, description: 'Longitud. Requiere `lat`.' }),
-    address: z
-      .string({ error: 'Debe ser un único texto.' })
-      .trim()
-      .min(3, 'Debe tener al menos 3 caracteres.')
-      .max(200, 'Debe tener como máximo 200 caracteres.')
-      .optional()
-      .openapi({ description: 'Dirección a buscar. Alternativa a `lat` y `lng`.' }),
-    radius: numeric(integerBetween(RADIUS.min, RADIUS.max))
-      .default(RADIUS.default)
-      .openapi({
-        type: 'integer',
-        minimum: RADIUS.min,
-        maximum: RADIUS.max,
-        default: RADIUS.default,
-        description: 'Radio de búsqueda en metros.',
-      }),
-    category: z
-      .enum(CATEGORY_IDS, { error: `Categoría desconocida. Valores admitidos: ${CATEGORY_IDS.join(', ')}.` })
-      .optional()
-      .openapi({ description: 'Filtra por categoría (ver `/api/v1/categories`).' }),
+    ...searchFields,
     hasWebsite: z
       .enum(['true', 'false'], { error: 'Debe ser "true" o "false".' })
       .transform((value) => value === 'true')
@@ -63,37 +104,28 @@ export const nearbyQuerySchema = z
         type: 'boolean',
         description: '`true`: solo negocios con web publicada. `false`: solo sin web publicada en la fuente.',
       }),
-    limit: numeric(integerBetween(LIMIT.min, LIMIT.max))
-      .default(LIMIT.default)
+    limit: limitField,
+  })
+  .superRefine(checkLocation);
+
+export const leadsQuerySchema = z
+  .strictObject({
+    ...searchFields,
+    limit: limitField,
+    minScore: numeric(integerBetween(0, 100))
+      .default(0)
       .openapi({
         type: 'integer',
-        minimum: LIMIT.min,
-        maximum: LIMIT.max,
-        default: LIMIT.default,
-        description: 'Número máximo de resultados. Con Google nunca se superan 20.',
+        minimum: 0,
+        maximum: 100,
+        default: 0,
+        description: 'Puntuación mínima de los clientes potenciales.',
       }),
   })
-  .superRefine((query, context) => {
-    const hasLat = query.lat !== undefined;
-    const hasLng = query.lng !== undefined;
-    if (hasLat !== hasLng) {
-      context.addIssue({
-        code: 'custom',
-        path: [hasLat ? 'lng' : 'lat'],
-        message: '"lat" y "lng" deben enviarse juntos.',
-      });
-    }
-    if (query.address !== undefined && (hasLat || hasLng)) {
-      context.addIssue({
-        code: 'custom',
-        path: ['address'],
-        message: 'Usa "address" o bien "lat" y "lng", pero no ambos.',
-      });
-    }
-  });
+  .superRefine(checkLocation);
 
-export function parseNearbyQuery(query: unknown): FindNearbyBusinessesInput {
-  const parsed = nearbyQuerySchema.safeParse(query);
+function parse<T>(schema: z.ZodType<T>, query: unknown): T {
+  const parsed = schema.safeParse(query);
   if (!parsed.success) {
     const fieldErrors = parsed.error.issues.flatMap((issue): FieldError[] =>
       issue.code === 'unrecognized_keys'
@@ -102,11 +134,22 @@ export function parseNearbyQuery(query: unknown): FindNearbyBusinessesInput {
     );
     throw new HttpError('VALIDATION_FAILED', fieldErrors);
   }
+  return parsed.data;
+}
 
-  const { lat, lng, address, radius, category, hasWebsite, limit } = parsed.data;
-  let location: LocationInput | undefined;
-  if (lat !== undefined && lng !== undefined) location = { coordinates: { lat, lng } };
-  else if (address !== undefined) location = { address };
+function toLocation({ lat, lng, address }: LocationQuery): LocationInput | undefined {
+  if (lat !== undefined && lng !== undefined) return { coordinates: { lat, lng } };
+  return address === undefined ? undefined : { address };
+}
 
-  return { location, radiusMeters: radius, category, hasWebsite, limit };
+export function parseNearbyQuery(query: unknown): FindNearbyBusinessesInput {
+  const data = parse(nearbyQuerySchema, query);
+  const { radius, category, hasWebsite, limit } = data;
+  return { location: toLocation(data), radiusMeters: radius, category, hasWebsite, limit };
+}
+
+export function parseLeadsQuery(query: unknown): FindLeadsInput {
+  const data = parse(leadsQuerySchema, query);
+  const { radius, category, minScore, limit } = data;
+  return { location: toLocation(data), radiusMeters: radius, category, minScore, limit };
 }

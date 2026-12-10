@@ -5,8 +5,8 @@ import type {
   BusinessProvider,
   BusinessSearchQuery,
 } from '../../../application/ports/business-provider.js';
-import type { SocialMedia } from '../../../domain/business.js';
 import { BusinessProviderUnavailableError } from '../../../domain/errors.js';
+import { toSocialMedia } from '../../../domain/social-media.js';
 import { toWebUrl } from '../shared/normalize.js';
 import { toCategory } from './overture-categories.js';
 import { boundingBoxAround, contains, type Dataset } from './overture-dataset.js';
@@ -137,39 +137,13 @@ function toCandidate(row: Row): BusinessCandidate {
     website: { available: website !== null, url: website },
     openingHours: null,
     rating: null,
-    socialMedia: toSocialMedia(row.social_urls ?? []),
+    socialMedia: toSocialMedia(
+      (row.social_urls ?? []).map((url) => toWebUrl(url ?? undefined)).filter((url) => url !== null),
+    ),
     wheelchairAccessible: null,
     brand: row.brand,
     mapUrl: `https://www.openstreetmap.org/?mlat=${row.lat}&mlon=${row.lng}#map=19/${row.lat}/${row.lng}`,
     employeesAtLocation: null,
     organizationIds: row.brand_wikidata && /^Q\d+$/.test(row.brand_wikidata) ? [row.brand_wikidata] : [],
   };
-}
-
-const SOCIAL_DOMAINS: Record<keyof SocialMedia, string[]> = {
-  facebook: ['facebook.com', 'fb.com', 'fb.me'],
-  instagram: ['instagram.com'],
-  twitter: ['twitter.com', 'x.com'],
-  tiktok: ['tiktok.com'],
-  youtube: ['youtube.com', 'youtu.be'],
-  linkedin: ['linkedin.com'],
-};
-
-function toSocialMedia(urls: (string | null)[]): SocialMedia | null {
-  const profiles = urls.map((url) => toWebUrl(url ?? undefined)).filter((url) => url !== null);
-  const profile = (network: keyof SocialMedia) =>
-    profiles.find((url) => {
-      const { hostname } = new URL(url);
-      return SOCIAL_DOMAINS[network].some((domain) => hostname === domain || hostname.endsWith(`.${domain}`));
-    }) ?? null;
-
-  const socialMedia: SocialMedia = {
-    facebook: profile('facebook'),
-    instagram: profile('instagram'),
-    twitter: profile('twitter'),
-    tiktok: profile('tiktok'),
-    youtube: profile('youtube'),
-    linkedin: profile('linkedin'),
-  };
-  return Object.values(socialMedia).some(Boolean) ? socialMedia : null;
 }

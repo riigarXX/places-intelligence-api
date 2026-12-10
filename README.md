@@ -35,6 +35,10 @@ La fuente recomendada es [Overture Maps](https://overturemaps.org/): datos abier
 - **Límite** de resultados de 1 a 50 (20 por defecto).
 - Resultados **ordenados por distancia**. Los filtros y la ordenación se aplican antes del límite.
 
+### Clientes potenciales
+
+`/api/v1/leads` ordena los negocios de una zona según su interés como **clientes de páginas web y presencia digital**, con una puntuación de 0 a 100 y los motivos de cada una. Ver [cómo se puntúa](#get-apiv1leads).
+
 ### Datos de cada negocio
 
 | Campo | Contenido |
@@ -329,6 +333,7 @@ El servidor lee `.env` al arrancar desde la carpeta actual. Las variables ya def
 | Método y ruta | Descripción |
 |---|---|
 | `GET /api/v1/businesses/nearby` | Negocios cercanos. |
+| `GET /api/v1/leads` | Ranking de clientes potenciales. |
 | `GET /api/v1/categories` | Categorías disponibles. |
 | `GET /health` | Estado del servicio. |
 | `GET /docs` | Documentación interactiva. |
@@ -424,6 +429,92 @@ Datos reales de OpenStreetMap en Zúrich, abreviados a dos negocios para mostrar
 - `meta.center` es el punto desde el que se ha buscado: las coordenadas enviadas o, con `address`, las que ha devuelto el geocodificador.
 - `website: null` significa que **la fuente no tiene ninguna web registrada**, no que el negocio carezca de ella con seguridad.
 - `employees` en una cadena (como McDonald's en el ejemplo) es el total de la empresa.
+
+### `GET /api/v1/leads`
+
+Ranking de clientes potenciales para quien vende páginas web y presencia digital a negocios locales.
+
+```text
+http://localhost:3000/api/v1/leads?address=Calle%20Fuencarral%2C%20Madrid&minScore=70
+```
+
+Admite `lat` y `lng` o `address`, `radius`, `category` y `limit`, con los mismos valores que la búsqueda de negocios, y además:
+
+| Parámetro | Tipo | Por defecto | Descripción |
+|---|---|---|---|
+| `minScore` | entero (0-100) | `0` | Puntuación mínima. |
+
+#### Puntuación
+
+| Criterio | Puntos |
+|---|---|
+| No tiene web propia (tener solo redes sociales cuenta como no tenerla) | +40 |
+| Tiene teléfono | +25 |
+| El teléfono es un móvil español (`+34` 6xx o 7xx), que suele contestar el dueño | +5 |
+| Tiene email | +10 |
+| No consta web, pero el email tiene dominio propio (no Gmail, Hotmail, Outlook, Yahoo, de una operadora, etc.): probablemente sí la tiene | -25 |
+| Sector con mucho potencial: `restaurant`, `cafe`, `bar`, `bakery`, `beauty`, `fitness`, `health`, `car_repair`, `clothing`, `shop`, `hotel`, `entertainment` | +20 |
+| Sector con potencial medio: `fast_food`, `pharmacy`, `education`, `office` | +10 |
+| Sector con poco potencial: `bank`, `fuel`, `supermarket` | 0 |
+| Es una cadena | -50 |
+| No tiene teléfono ni email | la puntuación no pasa de 30 |
+
+El resultado se limita al intervalo 0-100. `priority` es `high` desde 70, `medium` desde 40 y `low` por debajo. A igual puntuación, va primero el más cercano. Los pesos están en [`src/domain/lead-scoring.ts`](src/domain/lead-scoring.ts).
+
+Se considera **cadena** un negocio que cumpla alguna de estas condiciones:
+
+- Tiene marca o ficha de organización en Wikidata.
+- El local declara 50 empleados o más.
+- Su nombre se repite 3 veces o más en la zona buscada.
+- Su nombre coincide con una marca presente en la zona.
+- Está en una lista corta de cadenas conocidas (bancos, comida rápida, supermercados, telefonía…), en [`src/domain/lead-zone.ts`](src/domain/lead-zone.ts).
+
+Antes de puntuar se **unen las fichas duplicadas** (mismo nombre y teléfono) y se **descartan las mal ubicadas**: las que tienen un código postal de otra provincia cuando al menos el 80 % de la zona pertenece a una.
+
+Se puntúan todos los negocios del radio, no solo los más cercanos (con Overture u OpenStreetMap). En Madrid, un radio de 5.000 metros (unos 46.000 negocios) se resuelve en alrededor de un segundo.
+
+#### Respuesta
+
+Ejemplo con datos ficticios:
+
+```json
+{
+  "meta": {
+    "location": null,
+    "radius": 500,
+    "total": 1922,
+    "returned": 1,
+    "provider": "overture",
+    "attribution": "..."
+  },
+  "data": [
+    {
+      "rank": 1,
+      "score": 90,
+      "priority": "high",
+      "reasons": [
+        "Solo redes sociales, sin web propia (+40)",
+        "Tiene teléfono (+25)",
+        "Es un móvil, suele contestar el dueño (+5)",
+        "Sector con mucho potencial (+20)"
+      ],
+      "name": "Peluquería Ejemplo",
+      "category": "beauty",
+      "address": "Calle de Ejemplo, 1, 28004 Madrid",
+      "distanceMeters": 54,
+      "phone": "+34600000000",
+      "email": null,
+      "website": null,
+      "socialMedia": { "instagram": "https://www.instagram.com/ejemplo" },
+      "mapUrl": "https://www.openstreetmap.org/?mlat=40.4289&mlon=-3.7027#map=19/40.4289/-3.7027"
+    }
+  ]
+}
+```
+
+`socialMedia` solo se incluye cuando falta el teléfono o el email, como vía alternativa de contacto.
+
+> Los resultados incluyen datos de contacto que pueden ser personales (autónomos). Si los usas para captación comercial, cumple el RGPD y la normativa sobre comunicaciones comerciales.
 
 ### `GET /api/v1/categories`
 
@@ -596,6 +687,8 @@ Busca en los logs `Geoapify respondió con HTTP ...`:
 Comprueba que el archivo se llama exactamente `.env`, que está en la carpeta desde la que arrancas y que has reiniciado el servidor. Una variable definida en el entorno tiene prioridad sobre `.env`. Sin `BUSINESS_PROVIDER`, la clave de Google y los datos de Overture tienen prioridad sobre Geoapify.
 
 ## Limitaciones
+
+- **Clientes potenciales:** la puntuación es orientativa. "Sin web" significa que la fuente no tiene ninguna registrada, así que conviene comprobarlo antes de contactar. La detección de cadenas puede dejar pasar alguna o marcar un negocio independiente con un nombre común, y el filtro por provincia no detecta fichas mal ubicadas dentro de la misma. Con Geoapify solo se puntúan los `GEOAPIFY_MAX_RESULTS` negocios más cercanos (100 por defecto) y con Google Places los 20 más cercanos, que además no aporta email ni marca.
 
 - **Overture:** Agrega fuentes muy diversas, así que contiene duplicados, negocios que ya no existen y direcciones que no coinciden con las coordenadas. Pocos registros identifican la cadena en Wikidata (alrededor del 2 % en Madrid), por lo que el número de empleados casi nunca está disponible. Los datos son tan recientes como tu última descarga.
 - La información de OpenStreetMap la mantienen voluntarios y puede estar incompleta o desactualizada. Solo se incluyen elementos con nombre.

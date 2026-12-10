@@ -1,10 +1,11 @@
 import { OpenApiGeneratorV31, OpenAPIRegistry } from '@asteasolutions/zod-to-openapi';
 import { buildProblem, ERROR_CATALOG, type ErrorCode } from '../error-catalog.js';
 import { API_KEY_HEADER } from '../middlewares/api-key.js';
-import { nearbyQuerySchema } from '../schemas/nearby-query.js';
+import { leadsQuerySchema, nearbyQuerySchema } from '../schemas/nearby-query.js';
 import {
   categoriesResponseSchema,
   healthResponseSchema,
+  leadsResponseSchema,
   nearbyResponseSchema,
   problemSchema,
 } from '../schemas/responses.js';
@@ -52,6 +53,17 @@ export function buildOpenApiDocument({ requiresApiKey = false } = {}) {
   const registry = new OpenAPIRegistry();
   const authErrors: ErrorCode[] = requiresApiKey ? ['UNAUTHORIZED'] : [];
   const security = requiresApiKey ? { security: [{ ApiKey: [] }] } : {};
+  const searchErrors: ErrorCode[] = [
+    'VALIDATION_FAILED',
+    'LOCATION_REQUIRED',
+    ...authErrors,
+    'ADDRESS_NOT_FOUND',
+    'RATE_LIMIT_EXCEEDED',
+    'INTERNAL_ERROR',
+    'BUSINESS_PROVIDER_UNAVAILABLE',
+    'GEOCODING_PROVIDER_UNAVAILABLE',
+    'PROVIDER_TIMEOUT',
+  ];
 
   if (requiresApiKey) {
     registry.registerComponent('securitySchemes', 'ApiKey', { type: 'apiKey', in: 'header', name: API_KEY_HEADER });
@@ -68,20 +80,22 @@ export function buildOpenApiDocument({ requiresApiKey = false } = {}) {
     ...security,
     responses: {
       200: { description: 'Negocios ordenados de más cercano a más lejano.', content: jsonContent(nearbyResponseSchema) },
-      ...problemResponses(
-        [
-          'VALIDATION_FAILED',
-          'LOCATION_REQUIRED',
-          ...authErrors,
-          'ADDRESS_NOT_FOUND',
-          'RATE_LIMIT_EXCEEDED',
-          'INTERNAL_ERROR',
-          'BUSINESS_PROVIDER_UNAVAILABLE',
-          'GEOCODING_PROVIDER_UNAVAILABLE',
-          'PROVIDER_TIMEOUT',
-        ],
-        '/api/v1/businesses/nearby',
-      ),
+      ...problemResponses(searchErrors, '/api/v1/businesses/nearby'),
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/leads',
+    tags: ['Negocios'],
+    summary: 'Ranking de clientes potenciales',
+    description:
+      'Puntúa de 0 a 100 los negocios de la zona como posibles clientes de páginas web y presencia digital, y los ordena por puntuación (a igualdad, por distancia). Se puntúan todos los del radio antes de aplicar `limit`; con Geoapify solo los 100 más cercanos (configurable) y con Google los 20 más cercanos. Se unen las fichas con el mismo nombre y teléfono y se descartan las que tienen un código postal de otra provincia.',
+    request: { query: leadsQuerySchema },
+    ...security,
+    responses: {
+      200: { description: 'Clientes potenciales, del mejor al peor.', content: jsonContent(leadsResponseSchema) },
+      ...problemResponses(searchErrors, '/api/v1/leads'),
     },
   });
 

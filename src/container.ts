@@ -1,6 +1,7 @@
 import { DuckDBInstance } from '@duckdb/node-api';
 import type { BusinessProvider } from './application/ports/business-provider.js';
 import type { Cache } from './application/ports/cache.js';
+import { FindLeads } from './application/use-cases/find-leads.js';
 import { FindNearbyBusinesses } from './application/use-cases/find-nearby-businesses.js';
 import { ListCategories } from './application/use-cases/list-categories.js';
 import { InMemoryCache } from './infrastructure/cache/in-memory-cache.js';
@@ -115,6 +116,7 @@ export async function createContainer(env: Env, logger: Logger) {
         employeeDataProvider,
         onEmployeeLookupError: (error) => logger.warn({ err: error }, 'No se pudieron consultar los empleados'),
       }),
+      findLeads: new FindLeads({ businessProvider, geocoder }),
       listCategories: new ListCategories(),
     },
   };

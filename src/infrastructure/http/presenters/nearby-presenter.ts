@@ -4,7 +4,7 @@ import type { NearbyResponse } from '../schemas/responses.js';
 const TRACKING_PARAM = /^(utm_[^=]*|fbclid|gclid|igshid)(=|$)/i;
 
 /** Filtra la query como texto: `URLSearchParams` recodificaría los parámetros que se conservan. */
-function withoutTracking(url: string): string {
+export function withoutTracking(url: string): string {
   const parsed = new URL(url);
   parsed.search = parsed.search
     .slice(1)

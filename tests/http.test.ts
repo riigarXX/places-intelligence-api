@@ -1,6 +1,7 @@
 import { pino } from 'pino';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
+import { FindLeads } from '../src/application/use-cases/find-leads.js';
 import { ListCategories } from '../src/application/use-cases/list-categories.js';
 import {
   BusinessProviderUnavailableError,
@@ -9,14 +10,25 @@ import {
 } from '../src/domain/errors.js';
 import { createApp } from '../src/infrastructure/http/app.js';
 import { ERROR_CATALOG } from '../src/infrastructure/http/error-catalog.js';
-import { nearbyResponseSchema, problemSchema } from '../src/infrastructure/http/schemas/responses.js';
+import {
+  leadsResponseSchema,
+  nearbyResponseSchema,
+  problemSchema,
+} from '../src/infrastructure/http/schemas/responses.js';
 import { createLogger } from '../src/infrastructure/logging/logger.js';
 import { candidate, CENTER, fakes, withWebsite } from './helpers.js';
 
 function setup({ maxRequests = 1000, apiKeys = [] as string[], logger = createLogger('silent') } = {}) {
   const doubles = fakes([candidate('with', 100, withWebsite), candidate('without', 50)]);
   const app = createApp({
-    useCases: { findNearbyBusinesses: doubles.useCase, listCategories: new ListCategories() },
+    useCases: {
+      findNearbyBusinesses: doubles.useCase,
+      findLeads: new FindLeads({
+        businessProvider: { name: 'osm', attribution: '© OpenStreetMap', search: doubles.search },
+        geocoder: { geocode: doubles.geocode },
+      }),
+      listCategories: new ListCategories(),
+    },
     providerName: 'osm',
     logger,
     corsOrigin: '*',
@@ -321,6 +333,92 @@ describe('autenticación con API_KEYS', () => {
   });
 });
 
+describe('GET /api/v1/leads', () => {
+  const LEADS = '/api/v1/leads';
+
+  it('devuelve el ranking con su puntuación y los motivos', async () => {
+    const { app, search } = setup();
+    search.mockResolvedValue([
+      candidate('con-web', 10, { ...withWebsite, phone: '+34910000001', email: 'a@example.com' }),
+      candidate('sin-web', 200, {
+        phone: '+34 600 000 002',
+        website: { available: true, url: 'https://www.instagram.com/negocio' },
+      }),
+    ]);
+
+    const response = await request(app).get(`${LEADS}?${COORDS}`);
+
+    expect(response.status).toBe(200);
+    leadsResponseSchema.parse(response.body);
+    expect(response.body.meta).toStrictEqual({
+      location: null,
+      radius: 500,
+      total: 2,
+      returned: 2,
+      provider: 'osm',
+      attribution: '© OpenStreetMap',
+    });
+    expect(response.body.data[0]).toStrictEqual({
+      rank: 1,
+      score: 90,
+      priority: 'high',
+      reasons: [
+        'Solo redes sociales, sin web propia (+40)',
+        'Tiene teléfono (+25)',
+        'Es un móvil, suele contestar el dueño (+5)',
+        'Sector con mucho potencial (+20)',
+      ],
+      name: 'Negocio sin-web',
+      category: 'cafe',
+      address: null,
+      distanceMeters: 200,
+      phone: '+34 600 000 002',
+      email: null,
+      website: null,
+      socialMedia: { instagram: 'https://www.instagram.com/negocio' },
+      mapUrl: 'https://www.openstreetmap.org/node/sin-web',
+    });
+    expect(response.body.data[1]).toMatchObject({ rank: 2, score: 55, priority: 'medium', socialMedia: null });
+  });
+
+  it('puntúa todos los negocios antes de aplicar minScore y limit', async () => {
+    const { app, search } = setup();
+    search.mockResolvedValue([
+      candidate('cercano', 10, withWebsite),
+      candidate('lejano', 400, { phone: '+34910000001' }),
+      candidate('medio', 300, { phone: '+34910000002' }),
+    ]);
+
+    const response = await request(app).get(`${LEADS}?${COORDS}&limit=1&minScore=50`);
+
+    expect(search).toHaveBeenCalledWith({ center: CENTER, radiusMeters: 500, category: undefined });
+    expect(response.body.meta).toMatchObject({ total: 2, returned: 1 });
+    expect(response.body.data[0].name).toBe('Negocio medio');
+  });
+
+  it('acepta una dirección', async () => {
+    const response = await request(setup().app).get(LEADS).query({ address: 'Calle Fuencarral, Madrid' });
+
+    expect(response.body.meta.location).toBe('Puerta del Sol, Madrid');
+  });
+
+  it.each([
+    ['minScore excesivo', `${COORDS}&minScore=101`, 'minScore'],
+    ['minScore decimal', `${COORDS}&minScore=1.5`, 'minScore'],
+    ['hasWebsite no admitido', `${COORDS}&hasWebsite=false`, 'hasWebsite'],
+    ['solo lat', 'lat=40.4', 'lng'],
+  ])('VALIDATION_FAILED: %s', async (_label, query, field) => {
+    const response = await request(setup().app).get(`${LEADS}?${query}`);
+
+    const problem = expectProblem(response, 'VALIDATION_FAILED');
+    expect(problem.errors?.map((error) => error.field)).toContain(field);
+  });
+
+  it('LOCATION_REQUIRED sin ubicación', async () => {
+    expectProblem(await request(setup().app).get(LEADS), 'LOCATION_REQUIRED');
+  });
+});
+
 describe('otras rutas', () => {
   it('ROUTE_NOT_FOUND', async () => {
     const problem = expectProblem(await request(setup().app).get('/nope?x=1'), 'ROUTE_NOT_FOUND');
@@ -351,7 +449,15 @@ describe('otras rutas', () => {
     const response = await request(setup().app).get('/openapi.json');
 
     expect(response.status).toBe(200);
-    expect(Object.keys(response.body.paths)).toEqual(['/api/v1/businesses/nearby', '/api/v1/categories', '/health']);
+    expect(Object.keys(response.body.paths)).toEqual([
+      '/api/v1/businesses/nearby',
+      '/api/v1/leads',
+      '/api/v1/categories',
+      '/health',
+    ]);
+    expect(
+      response.body.paths['/api/v1/leads'].get.parameters.map((parameter: { name: string }) => parameter.name),
+    ).toEqual(['lat', 'lng', 'address', 'radius', 'category', 'limit', 'minScore']);
     const parameters = response.body.paths['/api/v1/businesses/nearby'].get.parameters;
     expect(parameters.map((parameter: { name: string }) => parameter.name)).toEqual([
       'lat', 'lng', 'address', 'radius', 'category', 'hasWebsite', 'limit',
