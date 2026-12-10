@@ -101,7 +101,7 @@ Las consultas a Wikidata se agrupan por lotes y, si fallan, la búsqueda respond
 Requisitos: **Node.js 20.19 o superior** y npm.
 
 ```bash
-git clone https://github.com/riigarXX/-places-intelligence-api.git places-intelligence-api
+git clone https://github.com/riigarXX/places-intelligence-api.git
 cd places-intelligence-api
 npm install
 npm run dev
