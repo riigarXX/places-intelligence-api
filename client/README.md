@@ -6,7 +6,7 @@ Vue 3 · TypeScript · Vite · MapLibre GL JS · Vitest. Mapa base de [OpenFreeM
 
 ## Puesta en marcha
 
-Requisitos: **Node.js 22.12 o superior** (probado con Node 24) y npm.
+Requisitos: **Node.js 22.18 o superior** (probado con Node 24) y npm.
 
 ### 1. Arrancar la API
 
@@ -83,14 +83,126 @@ Los leads se guardan **solo en el navegador** (`localStorage`): no se sincroniza
 | `npm run dev` | Servidor de desarrollo. |
 | `npm run build` | Comprueba los tipos y compila a `dist/`. |
 | `npm run preview` | Sirve la versión compilada, con el mismo reenvío a la API. |
+| `npm start` | Servidor de producción: sirve `dist/` y reenvía a la API con la clave. |
 | `npm test` | Tests unitarios. |
 | `npm run typecheck` | Solo la comprobación de tipos. |
 
-En producción, sirve `dist/` detrás de un proxy que reenvíe `/api` y `/health` a la API.
+## Producción
+
+**La web es pública y la API, privada.** El servidor de `server/` (Node, sin dependencias) sirve `dist/` y reenvía las peticiones a la API añadiendo la cabecera `X-API-Key`. La clave vive solo en el servidor: no está en el código compilado ni llega al navegador.
+
+- Solo reenvía `GET /api/v1/national`, `GET /api/v1/categories` y `GET /health`. El resto de `/api` responde `404`.
+- No reenvía ninguna cabecera del navegador, tampoco un `X-API-Key` suyo.
+- Limita las peticiones a `/api` por IP del visitante.
+- Espera hasta 90 s a la API, para tolerar su arranque en frío, y conserva su código de estado y `Retry-After`.
+- `GET /healthz` comprueba la web sin llamar a la API.
+
+Al ser la web pública, cualquiera puede consultar esas tres rutas a través de ella, dentro del límite por IP. La clave protege el resto de la API y se puede revocar sin tocar el código.
+
+| Variable | Por defecto | Descripción |
+|---|---|---|
+| `API_URL` | obligatoria | URL de la API, con `https://` en Internet. |
+| `API_KEY` | obligatoria | Una de las claves de `API_KEYS` de la API (solo una). |
+| `PORT` | `8080` | Puerto HTTP. Render lo asigna solo. |
+| `RATE_LIMIT_MAX` | `60` | Peticiones a `/api` por visitante y ventana. |
+| `RATE_LIMIT_WINDOW_MS` | `60000` | Ventana del límite. |
+| `TRUST_PROXY_HOPS` | `0` | Proxies delante de la web. Con `0` se ignora `X-Forwarded-For`. |
+| `UPSTREAM_TIMEOUT_MS` | `90000` | Tiempo máximo de espera a la API. |
+
+El servidor lee estas variables del entorno, no de `.env`. Para probarlo en local, con la API arrancada con `API_KEYS`:
+
+```bash
+npm run build
+API_URL=http://localhost:3000 API_KEY=la-clave-de-la-api npm start   # http://localhost:8080
+```
+
+```powershell
+npm run build
+$env:API_URL = "http://localhost:3000"; $env:API_KEY = "la-clave-de-la-api"; npm start
+```
+
+Con Docker, desde esta carpeta:
+
+```bash
+docker build -t prospect-radar .
+docker run --rm -p 8080:8080 -e API_URL=https://tu-api.onrender.com -e API_KEY=la-clave-de-la-api prospect-radar
+```
+
+## Despliegue en Render
+
+La web es un segundo servicio, `prospect-radar`, junto a la [API](../README.md#despliegue-en-render). Antes de empezar, sube los cambios del repositorio y ten a mano, del servicio de la API:
+
+- su URL (p. ej. `https://places-intelligence-api.onrender.com`);
+- el valor de `API_KEYS`, en su pestaña **Environment**. Si contiene varias claves separadas por comas, usa solo una.
+
+### 1. Ampliar el límite de la API
+
+La API admite 60 peticiones por minuto **por IP**, y todas las de la web le llegan desde la IP del servidor web: sin cambiarlo, todos los visitantes compartirían esas 60.
+
+En el servicio de la API: **Environment > Add Environment Variable**, `RATE_LIMIT_MAX` = `600`, y **Save Changes** (se vuelve a desplegar). Cada visitante sigue limitado a 60 por la web. Si esperas más de unos 10 visitantes muy activos a la vez, súbelo más.
+
+### 2a. Crear el servicio con el Blueprint
+
+Úsalo si la API ya se creó con el Blueprint, o si vas a crear los dos servicios desde cero. Si creaste la API **a mano**, usa la opción 2b: un Blueprint nuevo crearía una segunda API.
+
+- **Ya tienes el Blueprint:** en el [panel de Render](https://dashboard.render.com/), abre **Blueprints**, entra en el tuyo y pulsa **Manual Sync** (si no se ha sincronizado solo). Aparece el servicio `prospect-radar`. Render no pide las variables marcadas con `sync: false` al actualizar un Blueprint: abre `prospect-radar` > **Environment**, añade `API_URL` y `API_KEY`, y pulsa **Save Changes**. El primer despliegue puede fallar por no tenerlas; se arregla con este paso (si no se relanza solo, **Manual Deploy > Deploy latest commit**).
+- **Desde cero:** **New > Blueprint**, conecta el repositorio y, cuando pida `API_URL` y `API_KEY`, escribe `https://places-intelligence-api.onrender.com` y `pendiente`. Cuando se haya creado la API, copia su URL real y su clave en el **Environment** de `prospect-radar` y guarda.
+
+### 2b. Crear el servicio a mano
+
+1. **New > Web Service** y conecta el repositorio.
+2. Rellena:
+
+   | Campo | Valor |
+   |---|---|
+   | Name | `prospect-radar` |
+   | Language | **Docker** |
+   | Branch | `main` |
+   | Region | Frankfurt |
+   | Root Directory | `client` |
+   | Dockerfile Path | el valor por defecto (el `Dockerfile` de `client`) |
+   | Instance Type | Free |
+
+3. En **Environment Variables**, añade:
+
+   | Variable | Valor |
+   |---|---|
+   | `API_URL` | La URL de la API |
+   | `API_KEY` | La clave de la API |
+   | `TRUST_PROXY_HOPS` | `1` |
+   | `RATE_LIMIT_MAX` | `60` |
+
+4. En **Advanced**, pon **Health Check Path** = `/healthz`.
+5. Pulsa **Deploy Web Service**.
+
+No definas `PORT`.
+
+### 3. Comprobar
+
+1. `https://<tu-web>.onrender.com/healthz` responde `{"status":"ok"}`.
+2. `https://<tu-web>.onrender.com/health` muestra el estado de la API (`"provider":"overture"`).
+3. Abre la web: deben aparecer el mapa y las empresas.
+
+Si las empresas no cargan, mira **Logs** en `prospect-radar`: el servidor avisa si la API rechaza la clave (`API_KEY`), si redirige (`API_URL`) o si aplica su límite (paso 1).
+
+### 4. Ajustar la IP del visitante
+
+Justo después de desplegar, abre la web desde tu navegador y busca en los logs:
+
+```text
+Primera petición con X-Forwarded-For: 3 entradas (TRUST_PROXY_HOPS=1).
+```
+
+Pon en `TRUST_PROXY_HOPS` el número de entradas que indique. Si es menor, varios visitantes se contarán como uno (la IP de un proxy de Render) y verán antes el límite. No pongas un número mayor: permitiría saltarse el límite falseando la cabecera.
+
+### Plan gratuito
+
+Los dos servicios se suspenden tras 15 minutos sin tráfico y comparten las horas gratuitas mensuales. La primera visita puede tardar alrededor de un minuto en abrir la web y otro en recibir datos, mientras arranca la API; el indicador muestra «API sin conexión» hasta entonces. Si una búsqueda falla en ese rato, repítela.
 
 ## Estructura
 
 ```text
+server/           servidor de producción: estáticos, reenvío a la API y límite de peticiones
 src/
   api/            cliente HTTP y validación de respuestas
   domain/         lógica pura: zonas del mapa, puntuación, leads, CSV, enlaces seguros, geometría

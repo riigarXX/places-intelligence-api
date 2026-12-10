@@ -18,3 +18,30 @@ services:
       # El plan gratuito tiene 512 MB de RAM.
       - key: DUCKDB_MEMORY_LIMIT
         value: 128MB
+
+  # La web pública. Su servidor añade la clave a las peticiones: nunca llega al navegador.
+  # Ver "Despliegue en Render" en client/README.md.
+  - type: web
+    name: prospect-radar
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./client/Dockerfile
+    dockerContext: ./client
+    healthCheckPath: /healthz
+    buildFilter:
+      paths:
+        - client/**
+    envVars:
+      # URL pública de la API, p. ej. https://places-intelligence-api.onrender.com
+      - key: API_URL
+        sync: false
+      # Una de las claves de API_KEYS del servicio de la API.
+      - key: API_KEY
+        sync: false
+      # Proxies de Render delante de la web, para limitar por la IP del visitante.
+      - key: TRUST_PROXY_HOPS
+        value: 1
+      # Peticiones a /api por visitante y minuto.
+      - key: RATE_LIMIT_MAX
+        value: 60

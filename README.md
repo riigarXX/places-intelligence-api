@@ -12,7 +12,7 @@ La fuente recomendada es [Overture Maps](https://overturemaps.org/): datos abier
 ## Estructura del repositorio
 
 - **Raíz**: la API (servidor).
-- **[`client/`](client/README.md)**: Prospect Radar, la aplicación web que la usa. Tiene su propio `package.json`; arranca primero la API y después, dentro de `client/`, `npm install` y `npm run dev`.
+- **[`client/`](client/README.md)**: Prospect Radar, la aplicación web que la usa. Tiene su propio `package.json`; arranca primero la API y después, dentro de `client/`, `npm install` y `npm run dev`. Para publicarla sin exponer la clave de la API, ver [su despliegue en Render](client/README.md#despliegue-en-render).
 
 ## Contenido
 
@@ -161,10 +161,10 @@ docker run --rm -p 3000:3000 -v places-data:/app/data places-intelligence-api
 
 ## Despliegue en Render
 
-El archivo [`render.yaml`](render.yaml) define un servicio web con Docker, en el plan gratuito y en la región de Frankfurt.
+El archivo [`render.yaml`](render.yaml) define dos servicios web con Docker, en el plan gratuito y en la región de Frankfurt: la API (`places-intelligence-api`) y la web (`prospect-radar`). Aquí se explica la API; la web necesita su URL y su clave, ver [Despliegue en Render de la web](client/README.md#despliegue-en-render).
 
 1. Sube el repositorio a GitHub, GitLab o Bitbucket.
-2. En el [panel de Render](https://dashboard.render.com/), elige **New > Blueprint**, conecta el repositorio y aplica los cambios.
+2. En el [panel de Render](https://dashboard.render.com/), elige **New > Blueprint**, conecta el repositorio y aplica los cambios. Para los valores de la web que pida, sigue [su guía](client/README.md#2a-crear-el-servicio-con-el-blueprint).
 3. Espera a que termine la construcción, que incluye la descarga de los datos.
 4. En el servicio, abre **Environment** y copia el valor de `API_KEYS`: es la clave que Render ha generado.
 5. Comprueba que `https://<tu-servicio>.onrender.com/health` indica `"provider": "overture"`.
@@ -173,6 +173,7 @@ El archivo [`render.yaml`](render.yaml) define un servicio web con Docker, en el
 |---|---|---|
 | `API_KEYS` | Generada por Render | Claves de acceso. Para dar una a cada persona, sepáralas por comas (mínimo 16 caracteres cada una). |
 | `TRUST_PROXY_HOPS` | `1` | Limita las peticiones por la IP del cliente y no por la del proxy de Render. |
+| `RATE_LIMIT_MAX` | No incluida (60) | Si despliegas la web, súbela a `600` en el panel: todos sus visitantes llegan desde la misma IP. |
 | `USER_AGENT` | `places-intelligence-api/1.0` | Identificación ante Nominatim y Wikidata. |
 | `DUCKDB_MEMORY_LIMIT` | `128MB` | Evita superar los 512 MB de RAM del plan gratuito. |
 
