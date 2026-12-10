@@ -10,6 +10,16 @@ const integer = (fallback: number, min: number, max = Number.MAX_SAFE_INTEGER) =
     .max(max, `debe ser como máximo ${max}`)
     .default(fallback);
 
+const apiKeys = z
+  .string()
+  .transform((value) => value.split(',').map((key) => key.trim()).filter(Boolean))
+  .pipe(
+    z
+      .array(z.string().regex(/^[\x21-\x7e]{16,}$/, 'cada clave debe tener al menos 16 caracteres, sin espacios'))
+      .min(1, 'no contiene ninguna clave'),
+  )
+  .default([]);
+
 const overtureSettings = {
   OVERTURE_DATA_DIR: z.string().default('data/overture'),
   OVERTURE_RELEASE: z.string().default('2026-11-18.0'),
@@ -23,6 +33,11 @@ const envSchema = z
       .min(0, 'debe ser un número entre 0 y 1')
       .max(1, 'debe ser un número entre 0 y 1')
       .default(0.7),
+    DUCKDB_MEMORY_LIMIT: z
+      .string()
+      .regex(/^\d+(\.\d+)?\s?(KB|MB|GB|KiB|MiB|GiB)$/i, 'debe ser un tamaño con unidad, por ejemplo "256MB"')
+      .optional(),
+    API_KEYS: apiKeys,
     PORT: integer(3000, 0, 65535),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
     BUSINESS_PROVIDER: z

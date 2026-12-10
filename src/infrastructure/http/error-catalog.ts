@@ -3,6 +3,7 @@ import type { DomainErrorCode } from '../../domain/errors.js';
 export type ErrorCode =
   | DomainErrorCode
   | 'VALIDATION_FAILED'
+  | 'UNAUTHORIZED'
   | 'ROUTE_NOT_FOUND'
   | 'RATE_LIMIT_EXCEEDED'
   | 'INTERNAL_ERROR';
@@ -24,6 +25,11 @@ export const ERROR_CATALOG: Record<ErrorCode, ErrorDefinition> = {
     status: 400,
     title: 'Falta la ubicación',
     detail: 'Indica una ubicación: los parámetros "lat" y "lng", o bien "address".',
+  },
+  UNAUTHORIZED: {
+    status: 401,
+    title: 'No autorizado',
+    detail: 'Falta la clave de API o no es válida. Envíala en la cabecera "X-API-Key".',
   },
   ADDRESS_NOT_FOUND: {
     status: 404,

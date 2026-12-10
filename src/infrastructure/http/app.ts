@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import type { ProviderName } from '../../application/ports/business-provider.js';
 import type { Logger } from '../logging/logger.js';
 import { HttpError } from './http-errors.js';
+import { requireApiKey } from './middlewares/api-key.js';
 import { errorHandler, routeNotFound } from './middlewares/error-handler.js';
 import { requestLogger } from './middlewares/request-logger.js';
 import { buildOpenApiDocument } from './openapi/document.js';
@@ -18,6 +19,8 @@ export interface AppDependencies {
   corsOrigin: string;
   rateLimit: { windowMs: number; max: number };
   trustProxyHops: number;
+  /** Vacío: la API no exige clave. */
+  apiKeys: readonly string[];
 }
 
 /** Scalar carga su script desde jsDelivr y lo arranca con un script en línea; solo se relaja en /docs. */
@@ -35,8 +38,9 @@ const docsSecurityHeaders = helmet({
 });
 
 export function createApp(dependencies: AppDependencies): Express {
-  const { useCases, providerName, logger, corsOrigin, trustProxyHops } = dependencies;
-  const openApiDocument = buildOpenApiDocument();
+  const { useCases, providerName, logger, corsOrigin, trustProxyHops, apiKeys } = dependencies;
+  const requiresApiKey = apiKeys.length > 0;
+  const openApiDocument = buildOpenApiDocument({ requiresApiKey });
   const app = express();
 
   app.set('trust proxy', trustProxyHops);
@@ -74,6 +78,8 @@ export function createApp(dependencies: AppDependencies): Express {
       },
     }),
   );
+  // Después del límite de peticiones, para que los intentos fallidos también cuenten.
+  if (requiresApiKey) app.use('/api', requireApiKey(apiKeys));
   app.use('/api/v1', apiRoutes(useCases));
 
   app.use(routeNotFound);

@@ -1,5 +1,6 @@
 import { OpenApiGeneratorV31, OpenAPIRegistry } from '@asteasolutions/zod-to-openapi';
 import { buildProblem, ERROR_CATALOG, type ErrorCode } from '../error-catalog.js';
+import { API_KEY_HEADER } from '../middlewares/api-key.js';
 import { nearbyQuerySchema } from '../schemas/nearby-query.js';
 import {
   categoriesResponseSchema,
@@ -47,8 +48,14 @@ const errorTable = [
   ...ERROR_CODES.map((code) => `| \`${code}\` | ${ERROR_CATALOG[code].status} | ${ERROR_CATALOG[code].title} |`),
 ].join('\n');
 
-export function buildOpenApiDocument() {
+export function buildOpenApiDocument({ requiresApiKey = false } = {}) {
   const registry = new OpenAPIRegistry();
+  const authErrors: ErrorCode[] = requiresApiKey ? ['UNAUTHORIZED'] : [];
+  const security = requiresApiKey ? { security: [{ ApiKey: [] }] } : {};
+
+  if (requiresApiKey) {
+    registry.registerComponent('securitySchemes', 'ApiKey', { type: 'apiKey', in: 'header', name: API_KEY_HEADER });
+  }
 
   registry.registerPath({
     method: 'get',
@@ -58,12 +65,14 @@ export function buildOpenApiDocument() {
     description:
       'Envía `lat` y `lng`, o bien `address`. Los resultados se filtran y ordenan por distancia antes de aplicar `limit`. Con Google Places la búsqueda devuelve como máximo los 20 negocios más cercanos, y `hasWebsite` filtra sobre esos 20. Con Geoapify se consideran los 100 más cercanos (configurable). Con Overture se consultan los datos descargados y, fuera de esa zona, responde un proveedor de respaldo indicado en `meta.provider`.',
     request: { query: nearbyQuerySchema },
+    ...security,
     responses: {
       200: { description: 'Negocios ordenados de más cercano a más lejano.', content: jsonContent(nearbyResponseSchema) },
       ...problemResponses(
         [
           'VALIDATION_FAILED',
           'LOCATION_REQUIRED',
+          ...authErrors,
           'ADDRESS_NOT_FOUND',
           'RATE_LIMIT_EXCEEDED',
           'INTERNAL_ERROR',
@@ -81,9 +90,10 @@ export function buildOpenApiDocument() {
     path: '/api/v1/categories',
     tags: ['Negocios'],
     summary: 'Categorías disponibles',
+    ...security,
     responses: {
       200: { description: 'Categorías admitidas en el filtro `category`.', content: jsonContent(categoriesResponseSchema) },
-      ...problemResponses(['RATE_LIMIT_EXCEEDED', 'INTERNAL_ERROR'], '/api/v1/categories'),
+      ...problemResponses([...authErrors, 'RATE_LIMIT_EXCEEDED', 'INTERNAL_ERROR'], '/api/v1/categories'),
     },
   });
 

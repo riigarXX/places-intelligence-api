@@ -1,0 +1,20 @@
+# Blueprint de Render. Ver "Despliegue en Render" en el README.
+services:
+  - type: web
+    name: places-intelligence-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /health
+    envVars:
+      # Render añade un proxy delante: necesario para limitar las peticiones por IP del cliente.
+      - key: TRUST_PROXY_HOPS
+        value: 1
+      - key: USER_AGENT
+        value: places-intelligence-api/1.0
+      # Render genera una clave aleatoria al crear el servicio; se consulta en la pestaña Environment.
+      - key: API_KEYS
+        generateValue: true
+      # El plan gratuito tiene 512 MB de RAM.
+      - key: DUCKDB_MEMORY_LIMIT
+        value: 128MB

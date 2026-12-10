@@ -1,3 +1,4 @@
+import { pino } from 'pino';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { ListCategories } from '../src/application/use-cases/list-categories.js';
@@ -12,15 +13,16 @@ import { nearbyResponseSchema, problemSchema } from '../src/infrastructure/http/
 import { createLogger } from '../src/infrastructure/logging/logger.js';
 import { candidate, CENTER, fakes, withWebsite } from './helpers.js';
 
-function setup({ maxRequests = 1000 } = {}) {
+function setup({ maxRequests = 1000, apiKeys = [] as string[], logger = createLogger('silent') } = {}) {
   const doubles = fakes([candidate('with', 100, withWebsite), candidate('without', 50)]);
   const app = createApp({
     useCases: { findNearbyBusinesses: doubles.useCase, listCategories: new ListCategories() },
     providerName: 'osm',
-    logger: createLogger('silent'),
+    logger,
     corsOrigin: '*',
     rateLimit: { windowMs: 60_000, max: maxRequests },
     trustProxyHops: 0,
+    apiKeys,
   });
   return { app, ...doubles };
 }
@@ -213,6 +215,109 @@ describe(`GET ${NEARBY}`, () => {
     await request(app).get(`${NEARBY}?${COORDS}`).expect(200);
     expectProblem(await request(app).get(`${NEARBY}?${COORDS}`), 'RATE_LIMIT_EXCEEDED');
     await request(app).get('/health').expect(200);
+  });
+});
+
+describe('autenticación con API_KEYS', () => {
+  const KEY = 'clave-de-prueba-0123456789';
+  const OTHER_KEY = 'otra-clave+/=-9876543210';
+  const CATEGORIES = '/api/v1/categories';
+  const secured = (options: Parameters<typeof setup>[0] = {}) => setup({ apiKeys: [KEY, OTHER_KEY], ...options });
+
+  it('sin claves configuradas no exige cabecera', async () => {
+    await request(setup().app).get(CATEGORIES).expect(200);
+  });
+
+  it.each([KEY, OTHER_KEY])('acepta cualquiera de las claves configuradas (%#)', async (key) => {
+    await request(secured().app).get(`${NEARBY}?${COORDS}`).set('X-API-Key', key).expect(200);
+  });
+
+  it.each([
+    ['sin cabecera', undefined],
+    ['vacía', ''],
+    ['incorrecta', 'clave-incorrecta-0123456789'],
+    ['un prefijo de la clave', KEY.slice(0, -1)],
+    ['la clave con texto añadido', `${KEY}x`],
+    ['las dos claves juntas', `${KEY},${OTHER_KEY}`],
+  ])('UNAUTHORIZED: %s', async (_label, key) => {
+    const { app, search } = secured();
+    const pending = request(app).get(`${NEARBY}?${COORDS}`);
+    if (key !== undefined) pending.set('X-API-Key', key);
+
+    const response = await pending;
+
+    expectProblem(response, 'UNAUTHORIZED');
+    expect(response.headers['www-authenticate']).toBe('ApiKey');
+    expect(search).not.toHaveBeenCalled();
+  });
+
+  it.each(['/api/v1/categories', '/API/v1/categories', '/api/no-existe', '/api'])('protege %s', async (path) => {
+    expectProblem(await request(secured().app).get(path), 'UNAUTHORIZED');
+  });
+
+  it.each(['/health', '/openapi.json', '/docs/'])('mantiene público %s', async (path) => {
+    await request(secured().app).get(path).expect(200);
+  });
+
+  it('cuenta los intentos fallidos en el límite de peticiones', async () => {
+    const { app } = secured({ maxRequests: 2 });
+
+    await request(app).get(CATEGORIES).expect(401);
+    await request(app).get(CATEGORIES).set('X-API-Key', 'incorrecta').expect(401);
+
+    expectProblem(await request(app).get(CATEGORIES).set('X-API-Key', KEY), 'RATE_LIMIT_EXCEEDED');
+  });
+
+  it('responde al preflight de CORS sin clave y permite la cabecera', async () => {
+    const response = await request(secured().app)
+      .options(CATEGORIES)
+      .set('Origin', 'https://mi-web.example')
+      .set('Access-Control-Request-Method', 'GET')
+      .set('Access-Control-Request-Headers', 'x-api-key');
+
+    expect(response.status).toBe(204);
+    expect(response.headers['access-control-allow-headers']).toContain('x-api-key');
+  });
+
+  it('incluye las cabeceras CORS en el 401, para que el navegador pueda leerlo', async () => {
+    const response = await request(secured().app).get(CATEGORIES).set('Origin', 'https://mi-web.example');
+
+    expect(response.headers['access-control-allow-origin']).toBe('*');
+  });
+
+  it('no registra las claves en los logs', async () => {
+    const lines: string[] = [];
+    const logger = pino({ level: 'trace' }, { write: (line: string) => void lines.push(line) });
+    const { app, search } = secured({ logger });
+    search.mockRejectedValue(new Error('fallo inesperado'));
+
+    await request(app).get(CATEGORIES).set('X-API-Key', KEY).expect(200);
+    await request(app).get(CATEGORIES).set('X-API-Key', 'intento-fallido-secreto').expect(401);
+    await request(app).get(`${NEARBY}?${COORDS}`).set('X-API-Key', KEY).expect(500);
+
+    const logs = lines.join('');
+    expect(logs).toContain(CATEGORIES);
+    expect(logs).not.toContain(KEY);
+    expect(logs).not.toContain('intento-fallido-secreto');
+  });
+
+  it('declara el esquema de seguridad en OpenAPI solo en las rutas de /api', async () => {
+    const { body } = await request(secured().app).get('/openapi.json');
+
+    expect(body.components.securitySchemes.ApiKey).toEqual({ type: 'apiKey', in: 'header', name: 'X-API-Key' });
+    for (const path of [NEARBY, CATEGORIES]) {
+      expect(body.paths[path].get.security).toEqual([{ ApiKey: [] }]);
+      expect(body.paths[path].get.responses).toHaveProperty('401');
+    }
+    expect(body.paths['/health'].get.security).toBeUndefined();
+    expect(JSON.stringify(body)).not.toContain(KEY);
+  });
+
+  it('sin claves, OpenAPI no declara seguridad', async () => {
+    const { body } = await request(setup().app).get('/openapi.json');
+
+    expect(body.components.securitySchemes).toBeUndefined();
+    expect(body.paths[CATEGORIES].get.security).toBeUndefined();
   });
 });
 

@@ -18,7 +18,10 @@ import { WikidataEmployeeDataProvider } from './infrastructure/providers/wikidat
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 async function createOvertureProvider(env: Env, cache: Cache, logger: Logger): Promise<BusinessProvider> {
-  const database = await DuckDBInstance.create(':memory:');
+  const database = await DuckDBInstance.create(
+    ':memory:',
+    env.DUCKDB_MEMORY_LIMIT ? { memory_limit: env.DUCKDB_MEMORY_LIMIT } : {},
+  );
   const connection = await database.connect();
   const datasets = await loadDatasets(connection, env.OVERTURE_DATA_DIR, (file, error) =>
     logger.warn({ err: error, file }, 'Fichero de Overture no reconocido; descárgalo de nuevo'),

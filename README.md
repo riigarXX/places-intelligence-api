@@ -13,6 +13,7 @@ La fuente recomendada es [Overture Maps](https://overturemaps.org/): datos abier
 
 - [Características](#características)
 - [Inicio rápido](#inicio-rápido)
+- [Despliegue en Render](#despliegue-en-render)
 - [Proveedores de datos](#proveedores-de-datos)
 - [Configuración](#configuración)
 - [Uso de la API](#uso-de-la-api)
@@ -78,6 +79,7 @@ Las consultas a Wikidata se agrupan por lotes y, si fallan, la búsqueda respond
 
 ### Seguridad
 
+- **Autenticación opcional por clave de API** (`API_KEYS`) en las rutas de `/api`.
 - Validación estricta de la entrada: los parámetros desconocidos se rechazan.
 - **Límite de peticiones** por IP (60 por minuto por defecto).
 - Cabeceras de seguridad con Helmet y CORS configurable, limitado a `GET` y `HEAD`.
@@ -118,22 +120,78 @@ npm start
 
 ### Docker
 
-Los datos no se incluyen en la imagen: se guardan en un volumen montado en `/app/data`.
+La imagen incluye los datos de Overture de la zona `madrid`, que se descargan al construirla (alrededor de un minuto).
 
 ```bash
 docker build -t places-intelligence-api .
 
-# Descargar los datos en el volumen (una vez, y al actualizar)
-docker run --rm -v places-data:/app/data places-intelligence-api node dist/cli/download-data.js madrid
-
 # Arrancar
-docker run --rm -p 3000:3000 -v places-data:/app/data places-intelligence-api
+docker run --rm -p 3000:3000 places-intelligence-api
 
 # Con tu configuración
-docker run --rm -p 3000:3000 -v places-data:/app/data --env-file .env places-intelligence-api
+docker run --rm -p 3000:3000 --env-file .env places-intelligence-api
 ```
 
-La construcción de la imagen todavía no se ha verificado.
+Overture solo conserva las versiones de los últimos 60 días. Si la versión por defecto ha caducado, la construcción falla: indica una vigente.
+
+```bash
+docker build --build-arg OVERTURE_RELEASE=AAAA-MM-DD.N -t places-intelligence-api .
+```
+
+Para añadir otras zonas sin reconstruir la imagen, monta un volumen en `/app/data` y descárgalas en él. El volumen se inicializa con los datos de la imagen y después tiene prioridad sobre ellos, también tras reconstruirla.
+
+```bash
+docker run --rm -v places-data:/app/data places-intelligence-api node dist/cli/download-data.js --bbox=2.05,41.30,2.25,41.48 --name=barcelona
+docker run --rm -p 3000:3000 -v places-data:/app/data places-intelligence-api
+```
+
+## Despliegue en Render
+
+El archivo [`render.yaml`](render.yaml) define un servicio web con Docker, en el plan gratuito y en la región de Frankfurt.
+
+1. Sube el repositorio a GitHub, GitLab o Bitbucket.
+2. En el [panel de Render](https://dashboard.render.com/), elige **New > Blueprint**, conecta el repositorio y aplica los cambios.
+3. Espera a que termine la construcción, que incluye la descarga de los datos.
+4. En el servicio, abre **Environment** y copia el valor de `API_KEYS`: es la clave que Render ha generado.
+5. Comprueba que `https://<tu-servicio>.onrender.com/health` indica `"provider": "overture"`.
+
+| Variable | Valor en `render.yaml` | Para qué |
+|---|---|---|
+| `API_KEYS` | Generada por Render | Claves de acceso. Para dar una a cada persona, sepáralas por comas (mínimo 16 caracteres cada una). |
+| `TRUST_PROXY_HOPS` | `1` | Limita las peticiones por la IP del cliente y no por la del proxy de Render. |
+| `USER_AGENT` | `places-intelligence-api/1.0` | Identificación ante Nominatim y Wikidata. |
+| `DUCKDB_MEMORY_LIMIT` | `128MB` | Evita superar los 512 MB de RAM del plan gratuito. |
+
+No definas `PORT`: lo asigna Render. Si dejas `API_KEYS` vacía, la API queda abierta a cualquiera.
+
+### Llamar a la API
+
+Todas las rutas de `/api` necesitan la cabecera `X-API-Key`. `/health`, `/docs` y `/openapi.json` son públicas.
+
+```bash
+curl -H "X-API-Key: TU_CLAVE" \
+  "https://<tu-servicio>.onrender.com/api/v1/businesses/nearby?lat=40.4168&lng=-3.7038&radius=300"
+```
+
+```powershell
+Invoke-RestMethod "https://<tu-servicio>.onrender.com/api/v1/categories" -Headers @{ "X-API-Key" = "TU_CLAVE" }
+```
+
+En `https://<tu-servicio>.onrender.com/docs` puedes probar la API desde el navegador introduciendo la clave en el apartado de autenticación. No incluyas la clave en el código de una web pública: cualquiera podría leerla.
+
+### Plan gratuito
+
+El servicio **se suspende tras 15 minutos sin tráfico**, y la primera petición posterior tarda alrededor de un minuto en responder. Consulta las [condiciones vigentes](https://render.com/docs/free).
+
+### Actualizar los datos
+
+Los datos forman parte de la imagen, así que se actualizan volviendo a desplegar:
+
+1. Busca la versión actual en el [calendario de versiones](https://docs.overturemaps.org/release-calendar/).
+2. En **Environment**, añade `OVERTURE_RELEASE` con ese valor (Render la pasa a la construcción de la imagen).
+3. Guarda y vuelve a desplegar.
+
+Si un despliegue falla en la descarga meses después, es porque la versión ha caducado: sigue estos mismos pasos. Mientras tanto, Render mantiene en marcha la última versión desplegada.
 
 ## Proveedores de datos
 
@@ -246,6 +304,7 @@ El servidor lee `.env` al arrancar desde la carpeta actual. Las variables ya def
 | `OVERTURE_DATA_DIR` | `data/overture` | Carpeta de los datos descargados. |
 | `OVERTURE_RELEASE` | `2026-11-18.0` | Versión de Overture que descarga `data:download`. |
 | `OVERTURE_MIN_CONFIDENCE` | `0.7` | Confianza mínima (0-1) de que el negocio existe. |
+| `DUCKDB_MEMORY_LIMIT` | — | Memoria máxima del motor que consulta los datos de Overture, p. ej. `128MB`. Sin definir, puede usar la mayor parte de la RAM. |
 | `GEOAPIFY_API_KEY` | — | Clave de Geoapify. |
 | `GEOAPIFY_MAX_RESULTS` | `100` | Lugares pedidos a Geoapify por búsqueda (50-500). |
 | `GEOAPIFY_URL` | `https://api.geoapify.com/v2/places` | Endpoint de Geoapify Places. |
@@ -254,6 +313,7 @@ El servidor lee `.env` al arrancar desde la carpeta actual. Las variables ya def
 | `OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | Servidor Overpass. |
 | `NOMINATIM_URL` | `https://nominatim.openstreetmap.org` | Geocodificador. |
 | `WIKIDATA_SPARQL_URL` | `https://query.wikidata.org/sparql` | Consulta del número de empleados. |
+| `API_KEYS` | — | Claves de acceso a `/api`, separadas por comas, de 16 caracteres como mínimo. Se envían en la cabecera `X-API-Key`. Sin definir, no hay autenticación. |
 | `USER_AGENT` | `nearby-business-api/1.0` | Identificación de tu aplicación ante los servicios externos. |
 | `REQUEST_TIMEOUT_MS` | `10000` | Tiempo máximo para Nominatim, Wikidata, Geoapify y Google. |
 | `OVERPASS_TIMEOUT_MS` | `30000` | Tiempo máximo total para Overpass, reintentos incluidos. |
@@ -286,6 +346,8 @@ El servidor lee `.env` al arrancar desde la carpeta actual. Las variables ya def
 | `limit` | entero (1-50) | `20` | Máximo de resultados. |
 
 Hay que enviar `lat` y `lng`, **o bien** `address`.
+
+Si el servidor tiene `API_KEYS` configurada, añade a cada petición a `/api` la cabecera `X-API-Key: TU_CLAVE`.
 
 ### Ejemplos de petición
 
@@ -433,6 +495,7 @@ Todos los errores siguen [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457), con
 |---|---|---|---|
 | `VALIDATION_FAILED` | 400 | Parámetros no válidos o incompatibles. | Revisa `errors`. |
 | `LOCATION_REQUIRED` | 400 | No se envió `lat`/`lng` ni `address`. | Envía una ubicación. |
+| `UNAUTHORIZED` | 401 | Falta la cabecera `X-API-Key` o la clave no es válida. Solo si el servidor tiene `API_KEYS`. | Envía una clave válida. |
 | `ADDRESS_NOT_FOUND` | 404 | No se ha podido localizar la dirección. | Añade ciudad o país. |
 | `ROUTE_NOT_FOUND` | 404 | La ruta no existe. | Consulta `/docs`. |
 | `RATE_LIMIT_EXCEEDED` | 429 | Demasiadas peticiones desde tu IP. | Espera lo que indique `Retry-After`. |
@@ -542,7 +605,7 @@ Comprueba que el archivo se llama exactamente `.env`, que está en la carpeta de
 - **Google Places:** como máximo 20 resultados, sin paginación; `hasWebsite` filtra solo entre esos 20. No aporta empleados ni email. Revisa sus términos antes de mostrar los datos.
 - Los servidores públicos de Overpass y Nominatim son para desarrollo y poco tráfico. Para producción usa un proveedor gestionado o instancias propias y define un `USER_AGENT` propio.
 - La caché y el límite de peticiones viven en memoria: no se comparten entre instancias.
-- **No incluye autenticación.** Si la expones a internet, protégela con una pasarela, especialmente si usas un proveedor de pago.
+- **La autenticación es básica:** claves estáticas, sin usuarios, permisos ni cuotas por clave. El límite de peticiones es por IP. Para revocar una clave hay que quitarla de `API_KEYS` y reiniciar. Si expones la API a internet, define `API_KEYS`, especialmente si usas un proveedor de pago.
 
 ## Atribución de datos
 

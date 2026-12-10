@@ -36,7 +36,12 @@ const app = createApp({
   corsOrigin: env.CORS_ORIGIN,
   rateLimit: { windowMs: env.RATE_LIMIT_WINDOW_MS, max: env.RATE_LIMIT_MAX },
   trustProxyHops: env.TRUST_PROXY_HOPS,
+  apiKeys: env.API_KEYS,
 });
+
+if (env.API_KEYS.length === 0) {
+  logger.warn('API_KEYS no está definida: cualquiera puede usar la API sin autenticarse');
+}
 
 const server = app.listen(env.PORT, (error?: Error) => {
   if (error) {
