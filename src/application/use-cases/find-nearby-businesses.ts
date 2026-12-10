@@ -41,13 +41,16 @@ export class FindNearbyBusinesses {
 
   async execute(input: FindNearbyBusinessesInput): Promise<FindNearbyBusinessesResult> {
     const { center, resolvedAddress } = await this.resolveLocation(input.location);
-    const { businessProvider } = this.deps;
-
-    const candidates = await businessProvider.search({
+    const query = {
       center,
       radiusMeters: input.radiusMeters,
       category: input.category,
-    });
+      hasWebsite: input.hasWebsite,
+      limit: input.limit,
+    };
+    const provider = this.deps.businessProvider.providerFor?.(query) ?? this.deps.businessProvider;
+
+    const [candidates, providerTotal] = await Promise.all([provider.search(query), provider.count?.(query)]);
 
     const matches = candidates
       .map((candidate) => ({
@@ -64,9 +67,9 @@ export class FindNearbyBusinesses {
       center,
       resolvedAddress,
       radiusMeters: input.radiusMeters,
-      total: matches.length,
-      provider: businessProvider.name,
-      attribution: businessProvider.attribution,
+      total: providerTotal ?? matches.length,
+      provider: provider.name,
+      attribution: provider.attribution,
       businesses: await this.withEmployees(matches.slice(0, input.limit)),
     };
   }

@@ -1,8 +1,8 @@
 # Places Intelligence API
 
-API REST que, a partir de unas coordenadas, una calle o una zona, devuelve los **negocios cercanos** con la información disponible sobre cada uno: distancia, página web, contacto, horario, redes sociales, accesibilidad y número de empleados cuando es un dato público.
+API REST que, a partir de unas coordenadas, una calle o una zona, devuelve los **negocios cercanos** con lo que normalmente se necesita de cada uno: distancia, dirección, teléfono, email, página web y número de empleados cuando es un dato público.
 
-Funciona sin registro con datos de [OpenStreetMap](https://www.openstreetmap.org/), y puede usar [Geoapify](https://www.geoapify.com/) (recomendado) o Google Places como fuente.
+La fuente recomendada es [Overture Maps](https://overturemaps.org/): datos abiertos que se descargan una vez y se consultan en local, sin claves ni límites de uso. También puede usar [OpenStreetMap](https://www.openstreetmap.org/), [Geoapify](https://www.geoapify.com/) o Google Places.
 
 ![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2020.19-339933?logo=nodedotjs&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-estricto-3178C6?logo=typescript&logoColor=white)
@@ -38,36 +38,28 @@ Funciona sin registro con datos de [OpenStreetMap](https://www.openstreetmap.org
 
 | Campo | Contenido |
 |---|---|
-| `id` | Identificador, con prefijo del proveedor. |
 | `name`, `category` | Nombre y categoría. |
-| `distanceMeters`, `coordinates` | Distancia al punto de búsqueda y posición. |
-| `address`, `phone`, `email` | Dirección y contacto. |
-| `website` | Si consta una web (`available`) y su URL. |
-| `employees` | Número de empleados, con su alcance y su fuente. |
-| `openingHours` | Horario de apertura. |
-| `rating` | Valoración y número de reseñas (solo Google Places). |
-| `socialMedia` | Facebook, Instagram, X, TikTok, YouTube y LinkedIn. |
-| `wheelchairAccessible` | Accesibilidad en silla de ruedas. |
-| `brand` | Marca o cadena. |
+| `address`, `distanceMeters` | Dirección y distancia al punto de búsqueda. |
+| `phone`, `email` | Contacto. |
+| `website` | URL de la web, sin parámetros de seguimiento (`utm_*`, `fbclid`, `gclid`, `igshid`). |
+| `employees` | Número de empleados. |
 | `mapUrl` | Enlace al mapa. |
 
 Todo dato desconocido es `null`. La disponibilidad de cada campo [depende del proveedor](#proveedores-de-datos).
 
 ### Número de empleados
 
-Solo se devuelven datos publicados, **nunca estimaciones**:
+Solo se devuelven datos publicados, **nunca estimaciones**, y casi nunca existen para negocios pequeños.
 
-| `scope` | `source` | Significado |
-|---|---|---|
-| `location` | `openstreetmap` | Empleados de ese local (etiqueta `employees` de OpenStreetMap). |
-| `organization` | `wikidata` | Empleados de **toda la empresa o cadena** (propiedad P1128 de Wikidata; se elige el valor preferente o más reciente). |
-| `null` | `null` | Desconocido (`known: false`). Es lo habitual en negocios pequeños. |
+> **En cadenas, la cifra es el total de la empresa**, no la plantilla de ese local. Procede de Wikidata (propiedad P1128; se elige el valor preferente o más reciente). Cuando OpenStreetMap indica los empleados del propio local, se devuelve ese dato.
 
-Las consultas a Wikidata se agrupan por lotes y, si fallan, la búsqueda responde igualmente con los empleados como desconocidos.
+Las consultas a Wikidata se agrupan por lotes y, si fallan, la búsqueda responde igualmente con `employees: null`.
 
 ### Fiabilidad y rendimiento
 
-- **Tres proveedores** intercambiables, con selección automática según las claves configuradas.
+- **Cuatro proveedores** intercambiables, con selección automática según los datos descargados y las claves configuradas.
+- **Datos locales de Overture Maps**, consultados con DuckDB en decenas de milisegundos, con filtro de calidad configurable y descarga de cualquier zona con un comando.
+- **Respaldo automático**: fuera de la zona descargada responde Geoapify u OpenStreetMap, y la respuesta indica quién ha contestado.
 - **Reintentos con backoff** ante fallos transitorios de Overpass.
 - Tiempo de espera en todas las llamadas a servicios externos.
 - **Caché en memoria** con caducidad y tamaño máximo: búsquedas de OpenStreetMap y Geoapify (5 minutos por defecto), direcciones y empleados (24 horas). Los datos de Google no se cachean.
@@ -104,6 +96,7 @@ Requisitos: **Node.js 20.19 o superior** y npm.
 git clone https://github.com/riigarXX/places-intelligence-api.git
 cd places-intelligence-api
 npm install
+npm run data:download -- madrid   # recomendado: unos 20 MB, tarda alrededor de un minuto
 npm run dev
 ```
 
@@ -113,7 +106,7 @@ Abre la documentación interactiva en <http://localhost:3000/docs> o prueba dire
 
 <http://localhost:3000/api/v1/businesses/nearby?lat=40.4168&lng=-3.7038&radius=300>
 
-No necesitas ninguna clave para empezar, aunque se recomienda [configurar Geoapify](#geoapify-recomendado) porque el servidor público de OpenStreetMap se satura con frecuencia.
+No necesitas ninguna clave. Si omites la descarga, la API usa OpenStreetMap, cuyo servidor público se satura con frecuencia.
 
 ### Producción
 
@@ -124,31 +117,79 @@ npm start
 
 ### Docker
 
+Los datos no se incluyen en la imagen: se guardan en un volumen montado en `/app/data`.
+
 ```bash
 docker build -t places-intelligence-api .
-docker run --rm -p 3000:3000 places-intelligence-api
-# Con tu configuración:
-docker run --rm -p 3000:3000 --env-file .env places-intelligence-api
+
+# Descargar los datos en el volumen (una vez, y al actualizar)
+docker run --rm -v places-data:/app/data places-intelligence-api node dist/cli/download-data.js madrid
+
+# Arrancar
+docker run --rm -p 3000:3000 -v places-data:/app/data places-intelligence-api
+
+# Con tu configuración
+docker run --rm -p 3000:3000 -v places-data:/app/data --env-file .env places-intelligence-api
 ```
 
 La construcción de la imagen todavía no se ha verificado.
 
 ## Proveedores de datos
 
-| | OpenStreetMap | Geoapify | Google Places |
-|---|---|---|---|
-| Valor de `provider` | `osm` | `geoapify` | `google` |
-| Requiere clave | No | Sí, gratuita y sin tarjeta | Sí, con facturación activada |
-| Origen de los datos | Overpass API | OpenStreetMap, servido por Geoapify | Google Maps |
-| Lugares considerados por búsqueda | Todos los del radio | Los 100 más cercanos (configurable) | Los 20 más cercanos |
-| Empleados | Sí, cuando es público | Sí, cuando es público | No |
-| Email, redes sociales y marca | Sí | Sí | No |
-| Valoraciones | No | No | Sí |
-| Estado de verificación | Probado contra una instancia pública de Overpass | Probado con peticiones reales (Madrid: coordenadas, calle y zona) | **Probado solo con respuestas simuladas** |
+| | Overture Maps | OpenStreetMap | Geoapify | Google Places |
+|---|---|---|---|---|
+| Valor de `provider` | `overture` | `osm` | `geoapify` | `google` |
+| Requiere clave | No | No | Sí, gratuita y sin tarjeta | Sí, con facturación activada |
+| Origen de los datos | Fichero local | Overpass API | OpenStreetMap, servido por Geoapify | Google Maps |
+| Lugares considerados | Todos los del radio | Todos los del radio | Los 100 más cercanos (configurable) | Los 20 más cercanos |
+| Web y teléfono | Muy completos | Incompletos | Incompletos | Completos |
+| Email | Sí | Sí | Sí | No |
+| Empleados | Pocos casos (cadenas) | Cuando es público | Cuando es público | No |
+| Estado de verificación | Probado con datos reales de Madrid | Probado contra una instancia pública de Overpass | Probado con peticiones reales | **Probado solo con respuestas simuladas** |
 
-**Selección automática** (si no defines `BUSINESS_PROVIDER`): Google si hay `GOOGLE_PLACES_API_KEY`; si no, Geoapify si hay `GEOAPIFY_API_KEY`; si no, OpenStreetMap. La geocodificación de direcciones usa siempre Nominatim.
+Cobertura medida en la zona `madrid` (versión 2026-11-18.0, confianza mínima 0,7): **75 % con página web, 93 % con teléfono, 27 % con email**; a 500 m de la Puerta del Sol, 80 % con web y 93 % con teléfono.
 
-### Geoapify (recomendado)
+**Selección automática** (si no defines `BUSINESS_PROVIDER`): Google si hay `GOOGLE_PLACES_API_KEY`; si no, Overture si hay datos descargados; si no, Geoapify si hay `GEOAPIFY_API_KEY`; si no, OpenStreetMap. La geocodificación de direcciones usa siempre Nominatim.
+
+### Overture Maps (recomendado)
+
+#### Descargar los datos
+
+```bash
+npm run data:download -- madrid
+```
+
+Descarga el municipio de Madrid y su área metropolitana (unos 278.000 negocios, 18 MB, alrededor de un minuto según la conexión) en `data/overture/madrid.parquet`. No necesita cuenta. Reinicia el servidor y comprueba que `/health` indica `overture`.
+
+Para cualquier otra zona, indica su rectángulo (`minLng,minLat,maxLng,maxLat`) y un nombre:
+
+```bash
+npm run data:download -- --bbox=2.05,41.30,2.25,41.48 --name=barcelona
+```
+
+Puedes tener varias zonas descargadas a la vez. Sin las dependencias de desarrollo, usa `node dist/cli/download-data.js madrid`.
+
+#### Actualizar
+
+Overture publica una versión nueva cada mes y [solo conserva las de los últimos 60 días](https://docs.overturemaps.org/release-calendar/). Para actualizar, indica la versión y reinicia el servidor:
+
+```bash
+npm run data:download -- madrid --release=2026-11-18.0
+```
+
+También puedes fijarla con `OVERTURE_RELEASE`. La descarga sustituye el fichero solo cuando termina correctamente.
+
+#### Cobertura y respaldo
+
+Si el círculo de búsqueda no cabe entero en una zona descargada, responde el proveedor de respaldo (Geoapify si hay clave; si no, OpenStreetMap). `meta.provider` y `meta.attribution` reflejan quién ha contestado.
+
+#### Calidad de los datos
+
+- Solo se devuelven lugares con confianza igual o superior a `OVERTURE_MIN_CONFIDENCE` (0,7). Bájala para ver más resultados, a costa de más datos erróneos.
+- Se descartan los negocios cerrados y las direcciones sin geocodificar que las fuentes acumulan en el centro de la ciudad.
+- Un enlace a Facebook, Instagram u otra red social no cuenta como página web.
+
+### Geoapify
 
 Ofrece los datos de OpenStreetMap como servicio gestionado, con un plan gratuito de **3.000 créditos al día** (hasta 5 peticiones por segundo).
 
@@ -200,7 +241,10 @@ El servidor lee `.env` al arrancar desde la carpeta actual. Las variables ya def
 |---|---|---|
 | `PORT` | `3000` | Puerto HTTP. |
 | `LOG_LEVEL` | `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace` o `silent`. |
-| `BUSINESS_PROVIDER` | automático | `osm`, `geoapify` o `google`. Pedir `geoapify` o `google` sin su clave impide arrancar. |
+| `BUSINESS_PROVIDER` | automático | `overture`, `geoapify`, `osm` o `google`. Pedir `overture` sin datos, o `geoapify` o `google` sin su clave, impide arrancar. |
+| `OVERTURE_DATA_DIR` | `data/overture` | Carpeta de los datos descargados. |
+| `OVERTURE_RELEASE` | `2026-11-18.0` | Versión de Overture que descarga `data:download`. |
+| `OVERTURE_MIN_CONFIDENCE` | `0.7` | Confianza mínima (0-1) de que el negocio existe. |
 | `GEOAPIFY_API_KEY` | — | Clave de Geoapify. |
 | `GEOAPIFY_MAX_RESULTS` | `100` | Lugares pedidos a Geoapify por búsqueda (50-500). |
 | `GEOAPIFY_URL` | `https://api.geoapify.com/v2/places` | Endpoint de Geoapify Places. |
@@ -265,7 +309,7 @@ Con PowerShell:
 ```powershell
 $address = [uri]::EscapeDataString("Gran Vía 1, Madrid")
 (Invoke-RestMethod "http://localhost:3000/api/v1/businesses/nearby?address=$address&limit=5").data |
-  Select-Object name, category, distanceMeters, @{ n = "web"; e = { $_.website.url } }
+  Select-Object name, category, distanceMeters, phone, website
 ```
 
 ### Ejemplo de respuesta
@@ -275,8 +319,7 @@ Datos reales de OpenStreetMap en Zúrich, abreviados a dos negocios para mostrar
 ```json
 {
   "meta": {
-    "center": { "lat": 47.3744, "lng": 8.541 },
-    "resolvedAddress": null,
+    "location": null,
     "radius": 300,
     "total": 588,
     "returned": 2,
@@ -285,39 +328,25 @@ Datos reales de OpenStreetMap en Zúrich, abreviados a dos negocios para mostrar
   },
   "data": [
     {
-      "id": "osm:node/4109042665",
       "name": "Konshi",
       "category": "restaurant",
-      "distanceMeters": 36,
-      "coordinates": { "lat": 47.3740885, "lng": 8.5408521 },
       "address": "Uraniastrasse 3, 8001 Zürich",
+      "distanceMeters": 36,
       "phone": null,
       "email": null,
-      "website": { "available": true, "url": "https://konshi-zuerich.ch/" },
-      "employees": { "known": false, "count": null, "scope": null, "source": null },
-      "openingHours": "Mo-Fr 10:30-21:00; Sa 11:30-21:00",
-      "rating": null,
-      "socialMedia": null,
-      "wheelchairAccessible": null,
-      "brand": null,
+      "website": "https://konshi-zuerich.ch/",
+      "employees": null,
       "mapUrl": "https://www.openstreetmap.org/node/4109042665"
     },
     {
-      "id": "osm:node/267348518",
       "name": "McDonald's",
       "category": "fast_food",
-      "distanceMeters": 262,
-      "coordinates": { "lat": 47.3767165, "lng": 8.5403343 },
       "address": "Bahnhofplatz 5, 8001 Zürich",
+      "distanceMeters": 262,
       "phone": null,
       "email": null,
-      "website": { "available": true, "url": "https://www.mcdonalds.ch/" },
-      "employees": { "known": true, "count": 200000, "scope": "organization", "source": "wikidata" },
-      "openingHours": "Mo-We 08:00-01:00, Th 08:00-03:00, Fr 08:00-06:00, Sa 08:00-07:00, Su,PH 09:00-01:00",
-      "rating": null,
-      "socialMedia": null,
-      "wheelchairAccessible": null,
-      "brand": "McDonald's",
+      "website": "https://www.mcdonalds.ch/",
+      "employees": 200000,
       "mapUrl": "https://www.openstreetmap.org/node/267348518"
     }
   ]
@@ -325,8 +354,9 @@ Datos reales de OpenStreetMap en Zúrich, abreviados a dos negocios para mostrar
 ```
 
 - `meta.total` cuenta los negocios que cumplen los filtros; `meta.returned`, los devueltos tras aplicar `limit`.
-- `meta.resolvedAddress` contiene el lugar interpretado cuando se busca por `address`.
-- `website.available: false` significa que **la fuente no tiene ninguna web registrada**, no que el negocio carezca de ella con seguridad.
+- `meta.location` contiene el lugar interpretado cuando se busca por `address`; con coordenadas es `null`.
+- `website: null` significa que **la fuente no tiene ninguna web registrada**, no que el negocio carezca de ella con seguridad.
+- `employees` en una cadena (como McDonald's en el ejemplo) es el total de la empresa.
 
 ### `GET /api/v1/categories`
 
@@ -368,7 +398,7 @@ navigator.geolocation.getCurrentPosition(
       console.error(body.code, body.detail);
       return;
     }
-    console.table(body.data.map(({ name, distanceMeters, website }) => ({ name, distanceMeters, web: website.url })));
+    console.table(body.data, ['name', 'distanceMeters', 'phone', 'website']);
   },
   (error) => console.error('No se pudo obtener la ubicación:', error.message),
   { enableHighAccuracy: true, timeout: 10_000 },
@@ -413,8 +443,8 @@ Arquitectura hexagonal (puertos y adaptadores): las dependencias apuntan siempre
 ```text
              HTTP (Express)                         Servicios externos
         ┌──────────────────────┐            ┌───────────────────────────────┐
-        │ rutas · controladores│            │ Overpass  Geoapify  Google    │
-        │ validación · errores │            │ Nominatim  Wikidata  caché    │
+        │ rutas · controladores│            │ Overture  Overpass  Geoapify  │
+        │ validación · errores │            │ Google  Nominatim  Wikidata   │
         └──────────┬───────────┘            └───────────────▲───────────────┘
                    │ adaptador de entrada                   │ adaptadores de salida
         ┌──────────▼────────────────────────────────────────┴───────────────┐
@@ -435,24 +465,26 @@ src/
     ports/                interfaces que necesita la aplicación
     use-cases/            lógica de cada operación
   infrastructure/
-    providers/            overpass/, geoapify/, google-places/, nominatim/, wikidata/
+    providers/            overture/, overpass/, geoapify/, google-places/, nominatim/, wikidata/
     cache/                caché en memoria
     http/                 app, rutas, controladores, esquemas, middlewares, OpenAPI
     config/               variables de entorno validadas
     logging/
+  cli/                    descarga de datos
   container.ts            composición: elige los adaptadores según la configuración
   server.ts               arranque
 ```
 
 Para añadir otra fuente de datos basta con implementar `BusinessProvider` y registrarlo en `container.ts`.
 
-**Stack:** Node.js, TypeScript, Express 5, Zod, `zod-to-openapi`, Scalar, Pino, Helmet, Vitest y Supertest.
+**Stack:** Node.js, TypeScript, Express 5, DuckDB, Zod, `zod-to-openapi`, Scalar, Pino, Helmet, Vitest y Supertest.
 
 ## Desarrollo
 
 | Comando | Qué hace |
 |---|---|
 | `npm run dev` | Servidor con recarga automática. |
+| `npm run data:download -- madrid` | Descarga los datos de Overture de una zona. |
 | `npm run typecheck` | Comprueba los tipos. |
 | `npm test` | Ejecuta los tests. |
 | `npm run build` | Compila a `dist/`. |
@@ -460,11 +492,23 @@ Para añadir otra fuente de datos basta con implementar `BusinessProvider` y reg
 
 ## Solución de problemas
 
+### El servidor no arranca: "No hay datos de Overture"
+
+Has definido `BUSINESS_PROVIDER=overture` sin descargar datos. Ejecuta `npm run data:download -- madrid`, o quita esa variable.
+
+### La descarga de datos falla
+
+Lo más habitual es que la versión pedida ya no esté publicada. Consulta la actual en el [calendario de versiones](https://docs.overturemaps.org/release-calendar/) y pásala con `--release`.
+
+### `meta.provider` no es `overture`
+
+La búsqueda cae fuera de las zonas descargadas, o hay una `BUSINESS_PROVIDER` o una clave de Google configurada que tiene prioridad.
+
 ### Con OpenStreetMap devuelve 502 o 504
 
 Lo más probable es que el servidor público `overpass-api.de` esté saturado. La API reintenta los HTTP 429, 502, 503 y 504 hasta 3 veces (tras 1, 2 y 4 segundos, respetando un `Retry-After` de hasta 10) sin superar `OVERPASS_TIMEOUT_MS`. Si el error persiste:
 
-1. **[Configura Geoapify](#geoapify-recomendado)** (recomendado).
+1. **[Descarga los datos de Overture](#overture-maps-recomendado)** (recomendado) o [configura Geoapify](#geoapify).
 2. Reintenta pasados unos minutos.
 3. Cambia de servidor con `OVERPASS_URL`. Para una prueba rápida sirve `https://overpass.osm.ch/api/interpreter`, que **solo tiene datos de Suiza**.
 4. Monta una [instancia propia de Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API/Installation).
@@ -481,15 +525,16 @@ Busca en los logs `Geoapify respondió con HTTP ...`:
 
 ### `/health` no indica el proveedor esperado
 
-Comprueba que el archivo se llama exactamente `.env`, que está en la carpeta desde la que arrancas y que has reiniciado el servidor. Una variable definida en el entorno tiene prioridad sobre `.env`, y la clave de Google tiene prioridad sobre la de Geoapify salvo que definas `BUSINESS_PROVIDER`.
+Comprueba que el archivo se llama exactamente `.env`, que está en la carpeta desde la que arrancas y que has reiniciado el servidor. Una variable definida en el entorno tiene prioridad sobre `.env`. Sin `BUSINESS_PROVIDER`, la clave de Google y los datos de Overture tienen prioridad sobre Geoapify.
 
 ## Limitaciones
 
+- **Overture:** Agrega fuentes muy diversas, así que contiene duplicados, negocios que ya no existen y direcciones que no coinciden con las coordenadas. Pocos registros identifican la cadena en Wikidata (alrededor del 2 % en Madrid), por lo que el número de empleados casi nunca está disponible. Los datos son tan recientes como tu última descarga.
 - La información de OpenStreetMap la mantienen voluntarios y puede estar incompleta o desactualizada. Solo se incluyen elementos con nombre.
 - Casi ningún negocio pequeño publica su número de empleados.
 - En negocios dibujados como edificio o recinto, la distancia se mide a su centro.
 - **Geoapify:** solo se consideran los `GEOAPIFY_MAX_RESULTS` lugares más cercanos. En zonas densas `meta.total` no pasa de esa cifra y `hasWebsite` filtra dentro de ese conjunto.
-- **Google Places:** como máximo 20 resultados, sin paginación; `hasWebsite` filtra solo entre esos 20. No aporta empleados, email, redes sociales ni marca. Revisa sus términos antes de mostrar los datos.
+- **Google Places:** como máximo 20 resultados, sin paginación; `hasWebsite` filtra solo entre esos 20. No aporta empleados ni email. Revisa sus términos antes de mostrar los datos.
 - Los servidores públicos de Overpass y Nominatim son para desarrollo y poco tráfico. Para producción usa un proveedor gestionado o instancias propias y define un `USER_AGENT` propio.
 - La caché y el límite de peticiones viven en memoria: no se comparten entre instancias.
 - **No incluye autenticación.** Si la expones a internet, protégela con una pasarela, especialmente si usas un proveedor de pago.
@@ -498,6 +543,7 @@ Comprueba que el archivo se llama exactamente `.env`, que está en la carpeta de
 
 Si muestras los datos obtenidos con esta API, debes incluir la atribución que devuelve en `meta.attribution`.
 
+- **Overture Maps:** datos de [Overture Maps Foundation](https://overturemaps.org/). El tema de lugares combina fuentes bajo [CDLA-Permissive-2.0](https://cdla.dev/permissive-2-0/) (Meta, Microsoft y otras), Apache-2.0 (Foursquare, Copyright 2024 Foursquare Labs, Inc.) y CC0 (AllThePlaces). Consulta la [página de atribución y licencias](https://docs.overturemaps.org/attribution/).
 - **OpenStreetMap:** datos © colaboradores de OpenStreetMap, bajo licencia [ODbL](https://www.openstreetmap.org/copyright).
 - **Nominatim:** sujeto a su [política de uso](https://operations.osmfoundation.org/policies/nominatim/).
 - **Wikidata:** datos bajo [CC0](https://creativecommons.org/publicdomain/zero/1.0/).

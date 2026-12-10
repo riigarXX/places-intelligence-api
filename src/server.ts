@@ -2,6 +2,7 @@ import { createContainer } from './container.js';
 import { ConfigurationError, loadEnv, type Env } from './infrastructure/config/env.js';
 import { createApp } from './infrastructure/http/app.js';
 import { createLogger } from './infrastructure/logging/logger.js';
+import { hasOvertureData } from './infrastructure/providers/overture/overture-dataset.js';
 
 function readConfiguration(): Env {
   try {
@@ -12,17 +13,21 @@ function readConfiguration(): Env {
   }
 
   try {
-    return loadEnv(process.env);
+    return loadEnv(process.env, hasOvertureData);
   } catch (error) {
-    if (!(error instanceof ConfigurationError)) throw error;
-    console.error(error.message);
-    process.exit(1);
+    exitOnConfigurationError(error);
   }
+}
+
+function exitOnConfigurationError(error: unknown): never {
+  if (!(error instanceof ConfigurationError)) throw error;
+  console.error(error.message);
+  process.exit(1);
 }
 
 const env = readConfiguration();
 const logger = createLogger(env.LOG_LEVEL);
-const { useCases, providerName } = createContainer(env, logger);
+const { useCases, providerName } = await createContainer(env, logger).catch(exitOnConfigurationError);
 
 const app = createApp({
   useCases,

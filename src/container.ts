@@ -1,21 +1,47 @@
+import { DuckDBInstance } from '@duckdb/node-api';
 import type { BusinessProvider } from './application/ports/business-provider.js';
 import type { Cache } from './application/ports/cache.js';
 import { FindNearbyBusinesses } from './application/use-cases/find-nearby-businesses.js';
 import { ListCategories } from './application/use-cases/list-categories.js';
 import { InMemoryCache } from './infrastructure/cache/in-memory-cache.js';
-import type { Env } from './infrastructure/config/env.js';
+import { ConfigurationError, type Env } from './infrastructure/config/env.js';
 import type { Logger } from './infrastructure/logging/logger.js';
+import { CoverageFallbackProvider } from './infrastructure/providers/coverage-fallback-provider.js';
 import { GeoapifyBusinessProvider } from './infrastructure/providers/geoapify/geoapify-business-provider.js';
 import { GooglePlacesBusinessProvider } from './infrastructure/providers/google-places/google-places-business-provider.js';
 import { NominatimGeocoder } from './infrastructure/providers/nominatim/nominatim-geocoder.js';
 import { OverpassBusinessProvider } from './infrastructure/providers/overpass/overpass-business-provider.js';
+import { OvertureBusinessProvider } from './infrastructure/providers/overture/overture-business-provider.js';
+import { loadDatasets } from './infrastructure/providers/overture/overture-dataset.js';
 import { WikidataEmployeeDataProvider } from './infrastructure/providers/wikidata/wikidata-employee-data-provider.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function createBusinessProvider(env: Env, cache: Cache): BusinessProvider {
+async function createOvertureProvider(env: Env, cache: Cache, logger: Logger): Promise<BusinessProvider> {
+  const database = await DuckDBInstance.create(':memory:');
+  const connection = await database.connect();
+  const datasets = await loadDatasets(connection, env.OVERTURE_DATA_DIR, (file, error) =>
+    logger.warn({ err: error, file }, 'Fichero de Overture no reconocido; descárgalo de nuevo'),
+  );
+  connection.closeSync();
+
+  if (datasets.length === 0) {
+    throw new ConfigurationError(
+      `No hay datos de Overture en "${env.OVERTURE_DATA_DIR}". Descárgalos con: npm run data:download -- madrid`,
+    );
+  }
+  for (const { area, release, bbox } of datasets) logger.info({ area, release, bbox }, 'Datos de Overture cargados');
+
+  const fallbackName = env.GEOAPIFY_API_KEY ? 'geoapify' : 'osm';
+  return new CoverageFallbackProvider(
+    new OvertureBusinessProvider(database, datasets, env.OVERTURE_MIN_CONFIDENCE),
+    createRemoteProvider(env, cache, fallbackName),
+  );
+}
+
+function createRemoteProvider(env: Env, cache: Cache, name: 'osm' | 'google' | 'geoapify'): BusinessProvider {
   // `loadEnv` garantiza que hay clave cuando se elige Google o Geoapify.
-  if (env.BUSINESS_PROVIDER === 'google' && env.GOOGLE_PLACES_API_KEY) {
+  if (name === 'google' && env.GOOGLE_PLACES_API_KEY) {
     return new GooglePlacesBusinessProvider({
       apiKey: env.GOOGLE_PLACES_API_KEY,
       url: env.GOOGLE_PLACES_URL,
@@ -23,7 +49,7 @@ function createBusinessProvider(env: Env, cache: Cache): BusinessProvider {
       timeoutMs: env.REQUEST_TIMEOUT_MS,
     });
   }
-  if (env.BUSINESS_PROVIDER === 'geoapify' && env.GEOAPIFY_API_KEY) {
+  if (name === 'geoapify' && env.GEOAPIFY_API_KEY) {
     return new GeoapifyBusinessProvider(
       {
         apiKey: env.GEOAPIFY_API_KEY,
@@ -47,11 +73,14 @@ function createBusinessProvider(env: Env, cache: Cache): BusinessProvider {
   );
 }
 
-export function createContainer(env: Env, logger: Logger) {
+export async function createContainer(env: Env, logger: Logger) {
   const cache = new InMemoryCache(env.CACHE_MAX_ENTRIES);
   // Direcciones y plantillas cambian muy poco: se guardan un día, salvo que la caché esté desactivada.
   const longTtlMs = env.CACHE_TTL_SECONDS === 0 ? 0 : DAY_MS;
-  const businessProvider = createBusinessProvider(env, cache);
+  const businessProvider =
+    env.BUSINESS_PROVIDER === 'overture'
+      ? await createOvertureProvider(env, cache, logger)
+      : createRemoteProvider(env, cache, env.BUSINESS_PROVIDER);
 
   const geocoder = new NominatimGeocoder(
     {

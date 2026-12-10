@@ -30,11 +30,7 @@ const FIELD_MASK = [
   'websiteUri',
   'nationalPhoneNumber',
   'internationalPhoneNumber',
-  'regularOpeningHours',
-  'rating',
-  'userRatingCount',
   'googleMapsUri',
-  'accessibilityOptions',
   'businessStatus',
 ]
   .map((field) => `places.${field}`)
@@ -50,11 +46,7 @@ const placeSchema = z.object({
   websiteUri: z.string().optional(),
   nationalPhoneNumber: z.string().optional(),
   internationalPhoneNumber: z.string().optional(),
-  regularOpeningHours: z.object({ weekdayDescriptions: z.array(z.string()).optional() }).optional(),
-  rating: z.number().optional(),
-  userRatingCount: z.number().optional(),
   googleMapsUri: z.string().optional(),
-  accessibilityOptions: z.object({ wheelchairAccessibleEntrance: z.boolean().optional() }).optional(),
   businessStatus: z.string().optional(),
 });
 
@@ -119,10 +111,10 @@ function toBusinessCandidate(place: GooglePlace, requested?: CategoryId): Busine
     phone: place.internationalPhoneNumber ?? place.nationalPhoneNumber ?? null,
     email: null,
     website: { available: website !== null, url: website },
-    openingHours: place.regularOpeningHours?.weekdayDescriptions?.join('; ') || null,
-    rating: place.rating === undefined ? null : { score: place.rating, reviews: place.userRatingCount ?? 0 },
+    openingHours: null,
+    rating: null,
     socialMedia: null,
-    wheelchairAccessible: place.accessibilityOptions?.wheelchairAccessibleEntrance ?? null,
+    wheelchairAccessible: null,
     brand: null,
     mapUrl:
       place.googleMapsUri ??

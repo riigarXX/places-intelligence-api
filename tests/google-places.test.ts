@@ -27,11 +27,7 @@ describe('GooglePlacesBusinessProvider', () => {
           types: ['bar', 'restaurant'],
           websiteUri: 'https://barpepe.example.com/',
           internationalPhoneNumber: '+34 910 000 000',
-          regularOpeningHours: { weekdayDescriptions: ['lunes: 9–22', 'martes: 9–22'] },
-          rating: 4.5,
-          userRatingCount: 120,
           googleMapsUri: 'https://maps.google.com/?cid=1',
-          accessibilityOptions: { wheelchairAccessibleEntrance: false },
         },
         { id: 'closed', displayName: { text: 'Cerrado' }, location, businessStatus: 'CLOSED_PERMANENTLY' },
       ],
@@ -49,10 +45,10 @@ describe('GooglePlacesBusinessProvider', () => {
         phone: '+34 910 000 000',
         email: null,
         website: { available: true, url: 'https://barpepe.example.com/' },
-        openingHours: 'lunes: 9–22; martes: 9–22',
-        rating: { score: 4.5, reviews: 120 },
+        openingHours: null,
+        rating: null,
         socialMedia: null,
-        wheelchairAccessible: false,
+        wheelchairAccessible: null,
         brand: null,
         mapUrl: 'https://maps.google.com/?cid=1',
         employeesAtLocation: null,
@@ -71,6 +67,9 @@ describe('GooglePlacesBusinessProvider', () => {
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(String(url)).not.toContain('secret-key');
     expect(init?.headers).toMatchObject({ 'X-Goog-Api-Key': 'secret-key' });
+    const fieldMask = new Headers(init?.headers).get('X-Goog-FieldMask');
+    expect(fieldMask).toContain('places.websiteUri');
+    expect(fieldMask).not.toMatch(/rating|OpeningHours|accessibility/i);
     expect(JSON.parse(String(init?.body))).toMatchObject({
       rankPreference: 'DISTANCE',
       maxResultCount: 20,

@@ -1,7 +1,7 @@
 {
   "name": "places-intelligence-api",
   "version": "1.0.0",
-  "description": "API REST que devuelve negocios cercanos a una ubicación (OpenStreetMap, Geoapify o Google Places)",
+  "description": "API REST que devuelve negocios cercanos a una ubicación (Overture Maps, OpenStreetMap, Geoapify o Google Places)",
   "private": true,
   "type": "module",
   "engines": {
@@ -11,11 +11,13 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
+    "data:download": "tsx src/cli/download-data.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^9.1.0",
+    "@duckdb/node-api": "2.0.1-r.1",
     "@scalar/express-api-reference": "^0.8.48",
     "cors": "^2.8.6",
     "express": "^5.3.0",

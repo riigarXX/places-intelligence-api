@@ -44,7 +44,7 @@ describe('FindNearbyBusinesses', () => {
     const result = await useCase.execute({ ...input, location: { address: 'Sol, Madrid' } });
 
     expect(geocode).toHaveBeenCalledWith('Sol, Madrid');
-    expect(search).toHaveBeenCalledWith({ center: CENTER, radiusMeters: 500, category: undefined });
+    expect(search).toHaveBeenCalledWith({ center: CENTER, radiusMeters: 500, category: undefined, hasWebsite: undefined, limit: 20 });
     expect(result.resolvedAddress).toBe('Puerta del Sol, Madrid');
   });
 

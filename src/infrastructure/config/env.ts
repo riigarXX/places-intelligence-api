@@ -10,17 +10,23 @@ const integer = (fallback: number, min: number, max = Number.MAX_SAFE_INTEGER) =
     .max(max, `debe ser como máximo ${max}`)
     .default(fallback);
 
-function defaultProvider(keys: { GOOGLE_PLACES_API_KEY?: string | undefined; GEOAPIFY_API_KEY?: string | undefined }) {
-  if (keys.GOOGLE_PLACES_API_KEY) return 'google';
-  return keys.GEOAPIFY_API_KEY ? 'geoapify' : 'osm';
-}
+const overtureSettings = {
+  OVERTURE_DATA_DIR: z.string().default('data/overture'),
+  OVERTURE_RELEASE: z.string().default('2026-11-18.0'),
+};
 
 const envSchema = z
   .object({
+    ...overtureSettings,
+    OVERTURE_MIN_CONFIDENCE: z.coerce
+      .number({ error: 'debe ser un número entre 0 y 1' })
+      .min(0, 'debe ser un número entre 0 y 1')
+      .max(1, 'debe ser un número entre 0 y 1')
+      .default(0.7),
     PORT: integer(3000, 0, 65535),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
     BUSINESS_PROVIDER: z
-      .enum(['osm', 'google', 'geoapify'], { error: 'debe ser "osm", "google" o "geoapify"' })
+      .enum(['osm', 'google', 'geoapify', 'overture'], { error: 'debe ser "osm", "google", "geoapify" u "overture"' })
       .optional(),
     // Se restringe a ASCII visible: un carácter inválido haría que `fetch` incluyera la clave en su error.
     GEOAPIFY_API_KEY: z.string().regex(/^[\x21-\x7e]+$/, 'contiene caracteres no válidos').optional(),
@@ -58,29 +64,47 @@ const envSchema = z
           'es obligatoria con BUSINESS_PROVIDER=geoapify. Consigue una clave gratuita en https://myprojects.geoapify.com/ o usa BUSINESS_PROVIDER=osm',
       });
     }
-  })
-  .transform((env) => ({
-    ...env,
-    BUSINESS_PROVIDER: env.BUSINESS_PROVIDER ?? defaultProvider(env),
-  }));
+  });
 
-export type Env = z.infer<typeof envSchema>;
+type ParsedEnv = z.infer<typeof envSchema>;
+
+export type Env = Omit<ParsedEnv, 'BUSINESS_PROVIDER'> & {
+  BUSINESS_PROVIDER: NonNullable<ParsedEnv['BUSINESS_PROVIDER']>;
+};
+
+function defaultProvider(env: ParsedEnv, hasOvertureData: (directory: string) => boolean) {
+  if (env.GOOGLE_PLACES_API_KEY) return 'google';
+  if (hasOvertureData(env.OVERTURE_DATA_DIR)) return 'overture';
+  return env.GEOAPIFY_API_KEY ? 'geoapify' : 'osm';
+}
 
 export class ConfigurationError extends Error {
   override name = 'ConfigurationError';
 }
 
-export function loadEnv(source: Record<string, string | undefined>): Env {
-  // Una variable vacía (`CLAVE=` en .env) equivale a no definida.
-  const defined = Object.fromEntries(
+/** Una variable vacía (`CLAVE=` en .env) equivale a no definida. */
+function definedOnly(source: Record<string, string | undefined>) {
+  return Object.fromEntries(
     Object.entries(source)
       .map(([key, value]) => [key, value?.trim()] as const)
       .filter(([, value]) => value),
   );
-  const parsed = envSchema.safeParse(defined);
+}
+
+/** Variables que necesita el comando de descarga, sin exigir el resto de la configuración. */
+export function loadOvertureSettings(source: Record<string, string | undefined>) {
+  return z.object(overtureSettings).parse(definedOnly(source));
+}
+
+export function loadEnv(
+  source: Record<string, string | undefined>,
+  hasOvertureData: (directory: string) => boolean = () => false,
+): Env {
+  const parsed = envSchema.safeParse(definedOnly(source));
   if (!parsed.success) {
     const problems = parsed.error.issues.map((issue) => `  - ${issue.path.join('.')}: ${issue.message}`);
     throw new ConfigurationError(`Configuración no válida:\n${problems.join('\n')}`);
   }
-  return parsed.data;
+  const env = parsed.data;
+  return { ...env, BUSINESS_PROVIDER: env.BUSINESS_PROVIDER ?? defaultProvider(env, hasOvertureData) };
 }

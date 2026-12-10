@@ -45,9 +45,64 @@ describe(`GET ${NEARBY}`, () => {
 
     expect(response.status).toBe(200);
     const body = nearbyResponseSchema.strict().parse(response.body);
-    expect(body.data.map((business) => business.id)).toEqual(['without', 'with']);
-    expect(body.meta).toMatchObject({ center: CENTER, radius: 500, total: 2, returned: 2, provider: 'osm' });
-    expect(search).toHaveBeenCalledWith({ center: CENTER, radiusMeters: 500, category: undefined });
+    expect(body.data.map((business) => business.name)).toEqual(['Negocio without', 'Negocio with']);
+    expect(body.meta).toMatchObject({ location: null, radius: 500, total: 2, returned: 2, provider: 'osm' });
+    expect(search).toHaveBeenCalledWith({ center: CENTER, radiusMeters: 500, category: undefined, hasWebsite: undefined, limit: 20 });
+  });
+
+  it('devuelve solo los campos útiles, con la web sin parámetros de seguimiento', async () => {
+    const { app, search, findEmployeeCounts } = setup();
+    search.mockResolvedValue([
+      candidate('full', 0, {
+        address: 'Calle Mayor, 1, Madrid',
+        phone: '+34910000000',
+        email: 'hola@example.com',
+        website: {
+          available: true,
+          url: 'https://example.com/tienda?utm_source=gmb&id=7&fbclid=a&q=caf%C3%A9+solo&gclid=b&igshid=c&utm_medium=x#mapa',
+        },
+        brand: 'Cadena',
+        organizationIds: ['Q42'],
+      }),
+    ]);
+    findEmployeeCounts.mockResolvedValue(new Map([['Q42', 6000]]));
+
+    const response = await request(app).get(`${NEARBY}?${COORDS}`);
+
+    expect(response.body).toStrictEqual({
+      meta: { location: null, radius: 500, total: 1, returned: 1, provider: 'osm', attribution: '© OpenStreetMap' },
+      data: [
+        {
+          name: 'Negocio full',
+          category: 'cafe',
+          address: 'Calle Mayor, 1, Madrid',
+          distanceMeters: 0,
+          phone: '+34910000000',
+          email: 'hola@example.com',
+          website: 'https://example.com/tienda?id=7&q=caf%C3%A9+solo#mapa',
+          employees: 6000,
+          mapUrl: 'https://www.openstreetmap.org/node/full',
+        },
+      ],
+    });
+  });
+
+  it.each([
+    ['https://example.com/?utm_source=gmb', 'https://example.com/'],
+    ['https://example.com/?ref=utm_source&gclsrc=aw', 'https://example.com/?ref=utm_source&gclsrc=aw'],
+  ])('limpia la web %s', async (url, expected) => {
+    const { app, search } = setup();
+    search.mockResolvedValue([candidate('web', 0, { website: { available: true, url } })]);
+
+    const response = await request(app).get(`${NEARBY}?${COORDS}`);
+
+    expect(response.body.data[0].website).toBe(expected);
+  });
+
+  it('devuelve null en la web y los empleados desconocidos', async () => {
+    const response = await request(setup().app).get(`${NEARBY}?${COORDS}&hasWebsite=false`);
+
+    expect(response.body.data[0]).toMatchObject({ website: null, employees: null });
   });
 
   it('acepta una dirección', async () => {
@@ -56,16 +111,17 @@ describe(`GET ${NEARBY}`, () => {
     const response = await request(app).get(NEARBY).query({ address: 'Gran Vía 1, Madrid' });
 
     expect(response.status).toBe(200);
+    expect(response.body.meta.location).toBe('Puerta del Sol, Madrid');
     expect(geocode).toHaveBeenCalledWith('Gran Vía 1, Madrid');
   });
 
   it.each([
-    ['true', ['with']],
-    ['false', ['without']],
+    ['true', ['Negocio with']],
+    ['false', ['Negocio without']],
   ])('interpreta hasWebsite=%s de forma estricta', async (value, expected) => {
     const response = await request(setup().app).get(`${NEARBY}?${COORDS}&hasWebsite=${value}`);
 
-    expect(response.body.data.map((business: { id: string }) => business.id)).toEqual(expected);
+    expect(response.body.data.map((business: { name: string }) => business.name)).toEqual(expected);
   });
 
   it.each([

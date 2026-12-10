@@ -4,49 +4,22 @@ import { z } from './zod.js';
 
 const nullableString = () => z.string().nullable();
 
-const coordinatesSchema = z.object({ lat: z.number(), lng: z.number() }).openapi('Coordinates');
-
 export const businessSchema = z
   .object({
-    id: z.string().openapi({ example: 'osm:node/123456789' }),
     name: z.string(),
     category: z.enum([...CATEGORY_IDS, 'other']),
-    distanceMeters: z.number().int(),
-    coordinates: coordinatesSchema,
     address: nullableString(),
+    distanceMeters: z.number().int(),
     phone: nullableString(),
     email: nullableString(),
-    website: z.object({
-      available: z.boolean().openapi({ description: '`false` significa que no consta en la fuente.' }),
-      url: nullableString(),
+    website: nullableString().openapi({
+      description: 'Sin parámetros de seguimiento. `null` significa que no consta en la fuente.',
+      example: 'https://www.example.com/',
     }),
-    employees: z
-      .object({
-        known: z.boolean(),
-        count: z.number().int().nullable(),
-        scope: z.enum(['location', 'organization']).nullable().openapi({
-          description: '`location`: ese local. `organization`: toda la empresa o cadena.',
-        }),
-        source: z.enum(['openstreetmap', 'wikidata']).nullable(),
-      })
-      .openapi({ description: 'Solo datos publicados; nunca estimaciones.' }),
-    openingHours: nullableString(),
-    rating: z
-      .object({ score: z.number(), reviews: z.number().int() })
-      .nullable()
-      .openapi({ description: 'Solo con Google Places.' }),
-    socialMedia: z
-      .object({
-        facebook: nullableString(),
-        instagram: nullableString(),
-        twitter: nullableString(),
-        tiktok: nullableString(),
-        youtube: nullableString(),
-        linkedin: nullableString(),
-      })
-      .nullable(),
-    wheelchairAccessible: z.boolean().nullable(),
-    brand: nullableString(),
+    employees: z.number().int().nullable().openapi({
+      description:
+        'Número de empleados publicado, nunca estimado. En cadenas es el total de la empresa, no el de ese local. `null` si no se conoce.',
+    }),
     mapUrl: z.string(),
   })
   .openapi('Business');
@@ -54,19 +27,22 @@ export const businessSchema = z
 export const nearbyResponseSchema = z
   .object({
     meta: z.object({
-      center: coordinatesSchema,
-      resolvedAddress: nullableString().openapi({
+      location: nullableString().openapi({
         description: 'Dirección que ha interpretado el geocodificador; `null` si se enviaron coordenadas.',
       }),
       radius: z.number().int(),
       total: z.number().int().openapi({ description: 'Negocios que cumplen los filtros, antes de `limit`.' }),
       returned: z.number().int(),
-      provider: z.enum(['osm', 'google', 'geoapify']),
+      provider: z.enum(['osm', 'google', 'geoapify', 'overture']).openapi({
+        description: 'Proveedor que ha respondido. Fuera de la zona descargada de Overture es el de respaldo.',
+      }),
       attribution: z.string(),
     }),
     data: z.array(businessSchema),
   })
   .openapi('NearbyBusinessesResponse');
+
+export type NearbyResponse = z.infer<typeof nearbyResponseSchema>;
 
 export const categoriesResponseSchema = z
   .object({ data: z.array(z.object({ id: z.enum(CATEGORY_IDS), name: z.string() })) })
@@ -75,7 +51,7 @@ export const categoriesResponseSchema = z
 export const healthResponseSchema = z
   .object({
     status: z.literal('ok'),
-    provider: z.enum(['osm', 'google', 'geoapify']),
+    provider: z.enum(['osm', 'google', 'geoapify', 'overture']),
     uptimeSeconds: z.number().int(),
   })
   .openapi('HealthResponse');

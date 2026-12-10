@@ -56,7 +56,7 @@ export function buildOpenApiDocument() {
     tags: ['Negocios'],
     summary: 'Negocios cercanos a una ubicación',
     description:
-      'Envía `lat` y `lng`, o bien `address`. Los resultados se filtran y ordenan por distancia antes de aplicar `limit`. Con Google Places la búsqueda devuelve como máximo los 20 negocios más cercanos, y `hasWebsite` filtra sobre esos 20. Con Geoapify se consideran los 100 más cercanos (configurable).',
+      'Envía `lat` y `lng`, o bien `address`. Los resultados se filtran y ordenan por distancia antes de aplicar `limit`. Con Google Places la búsqueda devuelve como máximo los 20 negocios más cercanos, y `hasWebsite` filtra sobre esos 20. Con Geoapify se consideran los 100 más cercanos (configurable). Con Overture se consultan los datos descargados y, fuera de esa zona, responde un proveedor de respaldo indicado en `meta.provider`.',
     request: { query: nearbyQuerySchema },
     responses: {
       200: { description: 'Negocios ordenados de más cercano a más lejano.', content: jsonContent(nearbyResponseSchema) },
@@ -115,7 +115,7 @@ export function buildOpenApiDocument() {
       title: 'Places Intelligence API',
       version: '1.0.0',
       description: [
-        'Negocios cercanos a una ubicación, con datos de OpenStreetMap, directamente o a través de Geoapify, o de Google Places, según la configuración.',
+        'Negocios cercanos a una ubicación, con datos de Overture Maps, OpenStreetMap (directamente o a través de Geoapify) o Google Places, según la configuración.',
         '## Errores',
         'Todos los errores usan `application/problem+json` (RFC 9457) con un `code` estable y un `requestId`.',
         errorTable,
