@@ -46,7 +46,7 @@ describe(`GET ${NEARBY}`, () => {
     expect(response.status).toBe(200);
     const body = nearbyResponseSchema.strict().parse(response.body);
     expect(body.data.map((business) => business.name)).toEqual(['Negocio without', 'Negocio with']);
-    expect(body.meta).toMatchObject({ location: null, radius: 500, total: 2, returned: 2, provider: 'osm' });
+    expect(body.meta).toMatchObject({ location: null, center: CENTER, radius: 500, total: 2, returned: 2, provider: 'osm' });
     expect(search).toHaveBeenCalledWith({ center: CENTER, radiusMeters: 500, category: undefined, hasWebsite: undefined, limit: 20 });
   });
 
@@ -70,12 +70,21 @@ describe(`GET ${NEARBY}`, () => {
     const response = await request(app).get(`${NEARBY}?${COORDS}`);
 
     expect(response.body).toStrictEqual({
-      meta: { location: null, radius: 500, total: 1, returned: 1, provider: 'osm', attribution: '© OpenStreetMap' },
+      meta: {
+        location: null,
+        center: CENTER,
+        radius: 500,
+        total: 1,
+        returned: 1,
+        provider: 'osm',
+        attribution: '© OpenStreetMap',
+      },
       data: [
         {
           name: 'Negocio full',
           category: 'cafe',
           address: 'Calle Mayor, 1, Madrid',
+          coordinates: CENTER,
           distanceMeters: 0,
           phone: '+34910000000',
           email: 'hola@example.com',
@@ -107,11 +116,14 @@ describe(`GET ${NEARBY}`, () => {
 
   it('acepta una dirección', async () => {
     const { app, geocode } = setup();
+    const geocoded = { lat: 40.42, lng: -3.705 };
+    geocode.mockResolvedValue({ coordinates: geocoded, displayName: 'Puerta del Sol, Madrid' });
 
     const response = await request(app).get(NEARBY).query({ address: 'Gran Vía 1, Madrid' });
 
     expect(response.status).toBe(200);
     expect(response.body.meta.location).toBe('Puerta del Sol, Madrid');
+    expect(response.body.meta.center).toEqual(geocoded);
     expect(geocode).toHaveBeenCalledWith('Gran Vía 1, Madrid');
   });
 

@@ -19,6 +19,7 @@ export function presentNearby(result: FindNearbyBusinessesResult): NearbyRespons
   return {
     meta: {
       location: result.resolvedAddress,
+      center: { lat: result.center.lat, lng: result.center.lng },
       radius: result.radiusMeters,
       total: result.total,
       returned: result.businesses.length,
@@ -29,6 +30,7 @@ export function presentNearby(result: FindNearbyBusinessesResult): NearbyRespons
       name: business.name,
       category: business.category,
       address: business.address,
+      coordinates: { lat: business.coordinates.lat, lng: business.coordinates.lng },
       distanceMeters: business.distanceMeters,
       phone: business.phone,
       email: business.email,

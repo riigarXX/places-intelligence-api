@@ -40,6 +40,7 @@ La fuente recomendada es [Overture Maps](https://overturemaps.org/): datos abier
 |---|---|
 | `name`, `category` | Nombre y categoría. |
 | `address`, `distanceMeters` | Dirección y distancia al punto de búsqueda. |
+| `coordinates` | Posición (`lat`, `lng`), para situarlo en un mapa. |
 | `phone`, `email` | Contacto. |
 | `website` | URL de la web, sin parámetros de seguimiento (`utm_*`, `fbclid`, `gclid`, `igshid`). |
 | `employees` | Número de empleados. |
@@ -320,6 +321,7 @@ Datos reales de OpenStreetMap en Zúrich, abreviados a dos negocios para mostrar
 {
   "meta": {
     "location": null,
+    "center": { "lat": 47.3744, "lng": 8.541 },
     "radius": 300,
     "total": 588,
     "returned": 2,
@@ -331,6 +333,7 @@ Datos reales de OpenStreetMap en Zúrich, abreviados a dos negocios para mostrar
       "name": "Konshi",
       "category": "restaurant",
       "address": "Uraniastrasse 3, 8001 Zürich",
+      "coordinates": { "lat": 47.3740885, "lng": 8.5408521 },
       "distanceMeters": 36,
       "phone": null,
       "email": null,
@@ -342,6 +345,7 @@ Datos reales de OpenStreetMap en Zúrich, abreviados a dos negocios para mostrar
       "name": "McDonald's",
       "category": "fast_food",
       "address": "Bahnhofplatz 5, 8001 Zürich",
+      "coordinates": { "lat": 47.3767165, "lng": 8.5403343 },
       "distanceMeters": 262,
       "phone": null,
       "email": null,
@@ -355,6 +359,7 @@ Datos reales de OpenStreetMap en Zúrich, abreviados a dos negocios para mostrar
 
 - `meta.total` cuenta los negocios que cumplen los filtros; `meta.returned`, los devueltos tras aplicar `limit`.
 - `meta.location` contiene el lugar interpretado cuando se busca por `address`; con coordenadas es `null`.
+- `meta.center` es el punto desde el que se ha buscado: las coordenadas enviadas o, con `address`, las que ha devuelto el geocodificador.
 - `website: null` significa que **la fuente no tiene ninguna web registrada**, no que el negocio carezca de ella con seguridad.
 - `employees` en una cadena (como McDonald's en el ejemplo) es el total de la empresa.
 

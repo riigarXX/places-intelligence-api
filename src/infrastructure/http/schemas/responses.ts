@@ -4,11 +4,20 @@ import { z } from './zod.js';
 
 const nullableString = () => z.string().nullable();
 
+const coordinatesSchema = (description: string) =>
+  z
+    .object({
+      lat: z.number().openapi({ description: 'Latitud en grados decimales (WGS 84).', example: 40.4168 }),
+      lng: z.number().openapi({ description: 'Longitud en grados decimales (WGS 84).', example: -3.7038 }),
+    })
+    .openapi({ description });
+
 export const businessSchema = z
   .object({
     name: z.string(),
     category: z.enum([...CATEGORY_IDS, 'other']),
     address: nullableString(),
+    coordinates: coordinatesSchema('Posición del negocio.'),
     distanceMeters: z.number().int(),
     phone: nullableString(),
     email: nullableString(),
@@ -30,6 +39,9 @@ export const nearbyResponseSchema = z
       location: nullableString().openapi({
         description: 'Dirección que ha interpretado el geocodificador; `null` si se enviaron coordenadas.',
       }),
+      center: coordinatesSchema(
+        'Punto desde el que se ha buscado: las coordenadas enviadas o, con `address`, las que ha devuelto el geocodificador.',
+      ),
       radius: z.number().int(),
       total: z.number().int().openapi({ description: 'Negocios que cumplen los filtros, antes de `limit`.' }),
       returned: z.number().int(),
