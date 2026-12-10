@@ -1,4 +1,5 @@
 import { CATEGORY_IDS } from '../../../domain/category.js';
+import { CYBERSECURITY_PROVIDER_TYPES, CYBERSECURITY_STATUSES } from '../../../domain/cybersecurity.js';
 import { PRIORITY_MIN_SCORE } from '../../../domain/lead-scoring.js';
 import { ERROR_CATALOG, type ErrorCode } from '../error-catalog.js';
 import { z } from './zod.js';
@@ -100,12 +101,41 @@ export const leadsResponseSchema = z
 
 export type LeadsResponse = z.infer<typeof leadsResponseSchema>;
 
+const cybersecuritySchema = z
+  .object({
+    status: z.enum(CYBERSECURITY_STATUSES).openapi({
+      description:
+        '`detected`: hay indicios de algún servicio. `not_detected`: los DNS han respondido y no muestran ninguno, lo que no significa que no lo tenga. `unknown`: no se ha podido comprobar (consultas fallidas o sin respuesta a tiempo, o empresa sin dominio propio).',
+    }),
+    providers: z.array(
+      z.object({
+        name: z.string().openapi({ example: 'Proofpoint' }),
+        type: z.enum(CYBERSECURITY_PROVIDER_TYPES).openapi({
+          description:
+            '`email_security`: filtro de correo. `web_protection`: protección web o DNS de un proveedor de seguridad. `dmarc_monitoring`: servicio que recibe los informes DMARC.',
+        }),
+        evidence: z.string().openapi({
+          description: 'Registro DNS del que se deduce.',
+          example: 'MX mx1.example.pphosted.com',
+        }),
+      }),
+    ),
+  })
+  .openapi({
+    description:
+      'Servicios de ciberseguridad deducidos de los registros DNS públicos del dominio de la empresa. Es una inferencia: no es un dato publicado y no detecta antivirus, cortafuegos, consultoras ni otros servicios que no dejan rastro en el DNS.',
+  });
+
 export const companySchema = z
   .object({
     rank: z.number().int().openapi({ description: 'Posición en la lista, desde 1.' }),
     name: z.string(),
     category: z.enum([...CATEGORY_IDS, 'other']),
     address: z.string().openapi({ example: 'Calle de Ejemplo, 1, 28004 Madrid' }),
+    province: nullableString().openapi({
+      description: 'Provincia según el código postal; `null` si no es válido.',
+      example: 'Madrid',
+    }),
     phone: z.string(),
     email: z.string(),
     website: z.string().openapi({
@@ -114,7 +144,7 @@ export const companySchema = z
     }),
     socialMedia: socialProfilesSchema.openapi({ description: 'Al menos una red; solo aparecen las que constan.' }),
     coordinates: coordinatesSchema('Posición de la empresa.'),
-    mapUrl: z.string(),
+    cybersecurity: cybersecuritySchema,
   })
   .openapi('Company');
 
@@ -122,10 +152,22 @@ export const nationalResponseSchema = z
   .object({
     meta: z.object({
       total: z.number().int().openapi({
-        description: 'Empresas con la ficha completa que cumplen el filtro, antes de `limit`.',
+        description: 'Empresas con la ficha completa que cumplen los filtros (zona y categoría), antes de `limit`.',
       }),
       returned: z.number().int(),
       attribution: z.string(),
+      location: z
+        .object({
+          center: coordinatesSchema(
+            'Las coordenadas enviadas o, con `address`, las que ha devuelto el geocodificador.',
+          ),
+          radius: z.number().int().openapi({ description: 'En metros.', example: 500 }),
+          address: nullableString().openapi({
+            description: 'Dirección que ha interpretado el geocodificador; `null` si se enviaron coordenadas.',
+          }),
+        })
+        .nullable()
+        .openapi({ description: 'Punto buscado. `null` con `bbox` o sin filtro de zona.' }),
     }),
     data: z.array(companySchema),
   })

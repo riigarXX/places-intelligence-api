@@ -7,6 +7,8 @@ export interface Company {
   name: string;
   category: BusinessCategory;
   address: string;
+  /** `null` si el código postal no corresponde a ninguna provincia. */
+  province: string | null;
   phone: string;
   email: string;
   /** Web propia, nunca un perfil de red social. */
@@ -14,5 +16,4 @@ export interface Company {
   /** Al menos una red tiene perfil. */
   socialMedia: SocialMedia;
   coordinates: Coordinates;
-  mapUrl: string;
 }

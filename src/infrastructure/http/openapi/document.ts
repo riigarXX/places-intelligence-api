@@ -106,7 +106,7 @@ export function buildOpenApiDocument({ requiresApiKey = false } = {}) {
     tags: ['Negocios'],
     summary: 'Empresas de España con la ficha completa',
     description:
-      'Empresas de toda España que tienen nombre, categoría, dirección (calle, código postal y localidad), teléfono, email, web propia y al menos una red social. Se ordenan por la confianza de Overture en que existen, de mayor a menor, y hay una sola por dominio web. No requiere ubicación y usa los datos nacionales descargados, sea cual sea el proveedor de búsqueda.',
+      'Sin parámetros de zona devuelve las de todo el país. Para limitarlas a una zona, envía `bbox`, o bien un punto (`lat` y `lng`, o `address`) con un `radius` opcional. Empresas de toda España que tienen nombre, categoría, dirección (calle, código postal y localidad), teléfono, email, web propia y al menos una red social. Se ordenan por la confianza de Overture en que existen, de mayor a menor, y hay una sola por dominio web. No requiere ubicación y usa los datos nacionales descargados, sea cual sea el proveedor de búsqueda. Cada empresa incluye su provincia y los servicios de ciberseguridad que se deducen de consultas DNS públicas sobre su dominio; la primera petición, y la de cada zona nueva, puede tardar unos segundos.',
     request: { query: nationalQuerySchema },
     ...security,
     responses: {
@@ -115,10 +115,13 @@ export function buildOpenApiDocument({ requiresApiKey = false } = {}) {
         [
           'VALIDATION_FAILED',
           ...authErrors,
+          'ADDRESS_NOT_FOUND',
           'RATE_LIMIT_EXCEEDED',
           'INTERNAL_ERROR',
           'BUSINESS_PROVIDER_UNAVAILABLE',
+          'GEOCODING_PROVIDER_UNAVAILABLE',
           'NATIONAL_DATA_UNAVAILABLE',
+          'PROVIDER_TIMEOUT',
         ],
         '/api/v1/national',
       ),

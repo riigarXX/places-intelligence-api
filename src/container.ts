@@ -7,6 +7,8 @@ import { ListCategories } from './application/use-cases/list-categories.js';
 import { ListNationalCompanies } from './application/use-cases/list-national-companies.js';
 import { InMemoryCache } from './infrastructure/cache/in-memory-cache.js';
 import { ConfigurationError, type Env } from './infrastructure/config/env.js';
+import { DnsCybersecurityInspector } from './infrastructure/dns/dns-cybersecurity-inspector.js';
+import { createNodeDnsLookup, type DnsLookup } from './infrastructure/dns/node-dns-lookup.js';
 import type { Logger } from './infrastructure/logging/logger.js';
 import { CoverageFallbackProvider } from './infrastructure/providers/coverage-fallback-provider.js';
 import { GeoapifyBusinessProvider } from './infrastructure/providers/geoapify/geoapify-business-provider.js';
@@ -19,6 +21,11 @@ import { loadDatasets, NATIONAL_AREA, nationalDirectory } from './infrastructure
 import { WikidataEmployeeDataProvider } from './infrastructure/providers/wikidata/wikidata-employee-data-provider.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+const DNS_LIMITS = { concurrency: 40, queryTimeoutMs: 3000, deadlineMs: 12_000, interactiveDeadlineMs: 5000 };
+const DNS_FAILURE_TTL_MS = 5 * 60 * 1000;
+/** Caben las consultas de varios miles de empresas (unas seis por cada una). */
+const DNS_CACHE_MAX_ENTRIES = 20_000;
 
 async function readDatasets(database: DuckDBInstance, directory: string, logger: Logger) {
   const connection = await database.connect();
@@ -85,7 +92,12 @@ function createRemoteProvider(env: Env, cache: Cache, name: 'osm' | 'google' | '
   );
 }
 
-export async function createContainer(env: Env, logger: Logger) {
+export async function createContainer(
+  env: Env,
+  logger: Logger,
+  // Sustituible para que los tests no usen la red.
+  dnsLookup: DnsLookup = createNodeDnsLookup(DNS_LIMITS.queryTimeoutMs / 2),
+) {
   const cache = new InMemoryCache(env.CACHE_MAX_ENTRIES);
   // Direcciones y plantillas cambian muy poco: se guardan un día, salvo que la caché esté desactivada.
   const longTtlMs = env.CACHE_TTL_SECONDS === 0 ? 0 : DAY_MS;
@@ -105,6 +117,13 @@ export async function createContainer(env: Env, logger: Logger) {
     database,
     nationalDatasets.find((dataset) => dataset.area === NATIONAL_AREA),
     env.OVERTURE_MIN_CONFIDENCE,
+  );
+
+  // Con caché propia: una sola lista de empresas llenaría la compartida.
+  const cybersecurityInspector = new DnsCybersecurityInspector(
+    dnsLookup,
+    new InMemoryCache(DNS_CACHE_MAX_ENTRIES),
+    { ...DNS_LIMITS, cacheTtlMs: longTtlMs, failureCacheTtlMs: Math.min(longTtlMs, DNS_FAILURE_TTL_MS) },
   );
 
   const geocoder = new NominatimGeocoder(
@@ -138,7 +157,7 @@ export async function createContainer(env: Env, logger: Logger) {
         onEmployeeLookupError: (error) => logger.warn({ err: error }, 'No se pudieron consultar los empleados'),
       }),
       findLeads: new FindLeads({ businessProvider, geocoder }),
-      listNationalCompanies: new ListNationalCompanies({ companyDirectory }),
+      listNationalCompanies: new ListNationalCompanies({ companyDirectory, cybersecurityInspector, geocoder }),
       listCategories: new ListCategories(),
     },
   };

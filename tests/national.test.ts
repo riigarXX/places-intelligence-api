@@ -3,14 +3,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DuckDBInstance } from '@duckdb/node-api';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createContainer } from '../src/container.js';
+import type { DnsLookup } from '../src/infrastructure/dns/node-dns-lookup.js';
 import { loadEnv } from '../src/infrastructure/config/env.js';
 import { createApp } from '../src/infrastructure/http/app.js';
 import { nationalResponseSchema, problemSchema } from '../src/infrastructure/http/schemas/responses.js';
 import { createLogger } from '../src/infrastructure/logging/logger.js';
 import { hasOvertureData } from '../src/infrastructure/providers/overture/overture-dataset.js';
 import { downloadNationalCompanies } from '../src/infrastructure/providers/overture/overture-national-downloader.js';
+import { mockFetch } from './helpers.js';
 
 const CAFE = ['food_and_drink', 'non_alcoholic_beverage_venue', 'coffee_shop'];
 const BAKERY = ['food_and_drink', 'casual_eatery', 'bakery'];
@@ -140,10 +142,14 @@ afterAll(async () => {
   await rm(workspace, { recursive: true, force: true, maxRetries: 5 });
 });
 
+/** Solo `full` tiene un filtro de correo; el resto de dominios no tiene registros. */
+const fakeDns: DnsLookup = async (name, type) =>
+  name === 'example.com' && type === 'MX' ? ['mx1.example.pphosted.com'] : [];
+
 async function startApp(dataDirectory: string, apiKeys: string[] = []) {
   const logger = createLogger('silent');
   const env = loadEnv({ BUSINESS_PROVIDER: 'osm', OVERTURE_DATA_DIR: dataDirectory });
-  const { useCases, providerName } = await createContainer(env, logger);
+  const { useCases, providerName } = await createContainer(env, logger, fakeDns);
   return createApp({
     useCases,
     providerName,
@@ -188,12 +194,16 @@ describe(`GET ${NATIONAL}`, () => {
         name: 'Empresa full',
         category: 'cafe',
         address: 'Calle Mayor, 1, 28013 Madrid',
+        province: 'Madrid',
         phone: '+34910000000',
         email: 'hola@full.example.com',
         website: 'https://www.full.example.com/',
         socialMedia: { facebook: 'https://www.facebook.com/full', instagram: 'https://instagram.com/full' },
         coordinates: MADRID,
-        mapUrl: expect.stringContaining('openstreetmap.org'),
+        cybersecurity: {
+          status: 'detected',
+          providers: [{ name: 'Proofpoint', type: 'email_security', evidence: 'MX mx1.example.pphosted.com' }],
+        },
       },
     ]);
   });
@@ -230,12 +240,38 @@ describe(`GET ${NATIONAL}`, () => {
     ['limit=0', 'limit'],
     ['limit=301', 'limit'],
     ['category=nave', 'category'],
-    ['lat=40.4', 'lat'],
+    ['lat=40.4', 'lng'],
+    ['lng=-3.7', 'lat'],
+    ['lat=91&lng=0', 'lat'],
+    ['address=ab', 'address'],
+    ['radius=500', 'radius'],
+    ['lat=40.4&lng=-3.7&radius=5001', 'radius'],
+    ['lat=40.4&lng=-3.7&radius=0', 'radius'],
+    ['lat=40.4&lng=-3.7&address=Sol', 'address'],
+    ['bbox=-4,40,-3,41&lat=40.4&lng=-3.7', 'bbox'],
+    ['bbox=-4,40,-3,41&address=Sol', 'bbox'],
+    ['bbox=-4,40,-3,41&radius=500', 'bbox'],
+    ['bbox=', 'bbox'],
+    ['bbox=-4,40,-3', 'bbox'],
+    ['bbox=-4,40,-3,41,5', 'bbox'],
+    ['bbox=-4,40,,41', 'bbox'],
+    ['bbox=a,40,-3,41', 'bbox'],
+    ['bbox=-3,40,-4,41', 'bbox'],
+    ['bbox=-4,41,-3,40', 'bbox'],
+    ['bbox=-181,40,-3,41', 'bbox'],
+    ['bbox=-4,40,-3,91', 'bbox'],
+    ['bbox=-4,40,-3,41&bbox=-4,40,-3,41', 'bbox'],
   ])('VALIDATION_FAILED con %s', async (query, field) => {
     const response = await request(await startApp(directory)).get(`${NATIONAL}?${query}`);
 
     expect(response.status).toBe(400);
     expect(problemSchema.parse(response.body).errors?.map((error) => error.field)).toContain(field);
+  });
+
+  it('sin zona, location es null', async () => {
+    const response = await request(await startApp(directory)).get(NATIONAL);
+
+    expect(response.body.meta.location).toBeNull();
   });
 
   it('exige la clave de API como el resto de /api', async () => {
@@ -257,5 +293,102 @@ describe(`GET ${NATIONAL}`, () => {
     expect(problem.code).toBe('NATIONAL_DATA_UNAVAILABLE');
     expect(problem.detail).toContain('npm run data:download -- espana');
     await request(app).get('/api/v1/categories').expect(200);
+  });
+});
+
+describe(`GET ${NATIONAL} con zona`, () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Todo menos Canarias está en este rectángulo. */
+  const AROUND_MADRID = 'bbox=-3.8,40.3,-3.6,40.5';
+  const IN_MADRID = COMPLETE_IN_ORDER.filter((name) => name !== 'canarias');
+  /** A unos 330 m al norte de las empresas de Madrid. */
+  const NEAR_MADRID = `lat=${MADRID.lat + 0.003}&lng=${MADRID.lng}`;
+
+  async function get(query: string) {
+    const response = await request(await startApp(directory)).get(`${NATIONAL}?${query}`);
+    expect(response.status).toBe(200);
+    return nationalResponseSchema.strict().parse(response.body);
+  }
+
+  it('con bbox devuelve solo las del rectángulo, en el mismo orden y con rank desde 1', async () => {
+    const body = await get(AROUND_MADRID);
+
+    expect(names(body)).toEqual(IN_MADRID);
+    expect(body.data.map((company) => company.rank)).toEqual(IN_MADRID.map((_, index) => index + 1));
+    expect(body.meta).toMatchObject({ total: IN_MADRID.length, returned: IN_MADRID.length, location: null });
+  });
+
+  it('admite un rectángulo del tamaño del mundo', async () => {
+    expect(names(await get('bbox=-180,-90,180,90'))).toEqual(COMPLETE_IN_ORDER);
+  });
+
+  it('combina la zona con categoría y límite', async () => {
+    const body = await get(`${AROUND_MADRID}&category=cafe&limit=2`);
+
+    expect(names(body)).toEqual(['full', 'tie-a']);
+    expect(body.data.map((company) => company.rank)).toEqual([1, 2]);
+    expect(body.meta).toMatchObject({ total: IN_MADRID.length - 1, returned: 2 });
+  });
+
+  it('una zona sin empresas devuelve una lista vacía', async () => {
+    const body = await get('bbox=-30,35,-29,36');
+
+    expect(body.data).toEqual([]);
+    expect(body.meta).toMatchObject({ total: 0, returned: 0, location: null });
+  });
+
+  it('con un punto devuelve las que están dentro del radio, 500 m por defecto', async () => {
+    const body = await get(NEAR_MADRID);
+
+    expect(names(body)).toEqual(IN_MADRID);
+    expect(body.meta.location).toEqual({
+      center: { lat: MADRID.lat + 0.003, lng: MADRID.lng },
+      radius: 500,
+      address: null,
+    });
+  });
+
+  it('con un radio menor las deja fuera', async () => {
+    const body = await get(`${NEAR_MADRID}&radius=300`);
+
+    expect(body.meta).toMatchObject({ total: 0, returned: 0, location: { radius: 300 } });
+  });
+
+  it('con address busca alrededor de lo que devuelve el geocodificador', async () => {
+    mockFetch([{ lat: '28.12', lon: '-15.43', display_name: 'Las Palmas de Gran Canaria' }]);
+
+    const body = await get('address=Las%20Palmas&radius=1000');
+
+    expect(names(body)).toEqual(['canarias']);
+    expect(body.data[0]?.rank).toBe(1);
+    expect(body.meta.location).toEqual({
+      center: { lat: 28.12, lng: -15.43 },
+      radius: 1000,
+      address: 'Las Palmas de Gran Canaria',
+    });
+  });
+
+  it('ADDRESS_NOT_FOUND si la dirección no existe', async () => {
+    mockFetch([]);
+
+    const response = await request(await startApp(directory)).get(`${NATIONAL}?address=Calle%20inventada`);
+
+    expect(response.status).toBe(404);
+    expect(problemSchema.parse(response.body).code).toBe('ADDRESS_NOT_FOUND');
+  });
+
+  it('no mezcla resultados de zonas distintas, aun simultáneas o tras vaciarse la caché', async () => {
+    const app = await startApp(directory);
+    const total = async (query: string) => (await request(app).get(`${NATIONAL}${query}`)).body.meta.total;
+    const expected = [COMPLETE_IN_ORDER.length, IN_MADRID.length, 1];
+    const queries = ['', `?${AROUND_MADRID}`, '?bbox=-16,28,-15,29'];
+
+    expect(await Promise.all(queries.map(total))).toEqual(expected);
+    // Más zonas de las que caben en la caché.
+    await Promise.all(Array.from({ length: 25 }, (_, index) => total(`?bbox=${index},0,${index + 1},1`)));
+    expect(await Promise.all(queries.map(total))).toEqual(expected);
   });
 });

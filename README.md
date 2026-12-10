@@ -41,7 +41,7 @@ La fuente recomendada es [Overture Maps](https://overturemaps.org/): datos abier
 
 ### Empresas de toda España
 
-`/api/v1/national` devuelve hasta 300 empresas del país que tienen **todos los datos de contacto**: dirección completa, teléfono, email, web propia y redes sociales. Ver [el endpoint](#get-apiv1national).
+`/api/v1/national` devuelve hasta 300 empresas del país que tienen **todos los datos de contacto**: dirección completa, teléfono, email, web propia y redes sociales. Añade la provincia y los [servicios de ciberseguridad que delata su DNS](#ciberseguridad). La misma lista se puede limitar a una zona: el rectángulo visible de un mapa, o un radio alrededor de unas coordenadas o una dirección. Ver [el endpoint](#get-apiv1national).
 
 ### Datos de cada negocio
 
@@ -71,7 +71,7 @@ Las consultas a Wikidata se agrupan por lotes y, si fallan, la búsqueda respond
 - **Datos locales de Overture Maps**, consultados con DuckDB en decenas de milisegundos, con filtro de calidad configurable y descarga de cualquier zona con un comando.
 - **Respaldo automático**: fuera de la zona descargada responde Geoapify u OpenStreetMap, y la respuesta indica quién ha contestado.
 - **Reintentos con backoff** ante fallos transitorios de Overpass.
-- Tiempo de espera en todas las llamadas a servicios externos.
+- Tiempo de espera en todas las llamadas a servicios externos, incluidas las consultas DNS.
 - **Caché en memoria** con caducidad y tamaño máximo: búsquedas de OpenStreetMap y Geoapify (5 minutos por defecto), direcciones y empleados (24 horas). Los datos de Google no se cachean.
 - Respeto del límite de **1 petición por segundo** de Nominatim mediante una cola.
 
@@ -530,17 +530,40 @@ Ejemplo con datos ficticios:
 
 ### `GET /api/v1/national`
 
-Las primeras empresas de toda España que tienen la **ficha completa**. No necesita ubicación.
+Las primeras empresas de toda España que tienen la **ficha completa**. No necesita ubicación, pero admite [limitarlas a una zona](#filtrar-por-zona).
 
 ```text
 http://localhost:3000/api/v1/national
 http://localhost:3000/api/v1/national?category=hotel&limit=50
+http://localhost:3000/api/v1/national?bbox=-3.72,40.41,-3.69,40.43
+http://localhost:3000/api/v1/national?lat=40.4168&lng=-3.7038&radius=800
+http://localhost:3000/api/v1/national?address=Gran%20Vía%2028,%20Madrid
 ```
 
 | Parámetro | Tipo | Por defecto | Descripción |
 |---|---|---|---|
 | `limit` | entero (1-300) | `300` | Máximo de empresas. |
 | `category` | texto | — | Una de las [categorías](#get-apiv1categories). |
+| `bbox` | `minLng,minLat,maxLng,maxLat` | — | Rectángulo, de cualquier tamaño. Cada mínimo debe ser menor que su máximo. |
+| `lat`, `lng` | número | — | Centro de la búsqueda. Van juntos. |
+| `address` | texto (3-200) | — | Alternativa a `lat` y `lng`; se geocodifica con Nominatim. |
+| `radius` | entero (1-5000) | `500` | Metros alrededor del punto o la dirección. |
+
+#### Filtrar por zona
+
+Hay tres formas, excluyentes entre sí: sin zona (toda España), `bbox`, o un punto (`lat` y `lng`, o `address`) con `radius`. Mezclarlas, o enviar `radius` sin punto, devuelve `400`. Todas se combinan con `category` y `limit`.
+
+El formato de la respuesta y el orden no cambian: `rank` empieza en 1 dentro del resultado y `meta.total` cuenta las coincidencias de la zona. Una zona sin empresas responde `200` con `data` vacío.
+
+`meta.location` es `null` sin zona y con `bbox`. Con un punto o una dirección indica dónde se ha buscado:
+
+```json
+"location": { "center": { "lat": 40.4203, "lng": -3.7019 }, "radius": 500, "address": "Gran Vía, Centro, Madrid, España" }
+```
+
+`address` es lo que ha interpretado el geocodificador, o `null` si se enviaron coordenadas.
+
+Si llamas a este endpoint al mover un mapa, espera a que el usuario pare (unos 500 ms) y cancela la petición anterior: cada una cuenta para el [límite de peticiones](#configuración) (60 por minuto por defecto). Recorta `bbox` a los rangos válidos si el mapa permite alejarse más allá.
 
 Requiere haber descargado los datos nacionales y reiniciado el servidor; si no, responde `503` con el código `NATIONAL_DATA_UNAVAILABLE`:
 
@@ -566,25 +589,61 @@ Ejemplo con datos ficticios:
 
 ```json
 {
-  "meta": { "total": 12345, "returned": 1, "attribution": "..." },
+  "meta": { "total": 12345, "returned": 1, "attribution": "...", "location": null },
   "data": [
     {
       "rank": 1,
       "name": "Hotel Ejemplo",
       "category": "hotel",
       "address": "Calle de Ejemplo, 1, 28004 Madrid",
+      "province": "Madrid",
       "phone": "+34910000000",
       "email": "info@hotel.example.com",
       "website": "https://hotel.example.com/",
       "socialMedia": { "facebook": "https://www.facebook.com/ejemplo" },
       "coordinates": { "lat": 40.4289, "lng": -3.7027 },
-      "mapUrl": "https://www.openstreetmap.org/?mlat=40.4289&mlon=-3.7027#map=19/40.4289/-3.7027"
+      "cybersecurity": {
+        "status": "detected",
+        "providers": [
+          { "name": "Proofpoint", "type": "email_security", "evidence": "MX mx1.example.pphosted.com" }
+        ]
+      }
     }
   ]
 }
 ```
 
-`meta.total` cuenta las empresas disponibles con el filtro de categoría, antes de aplicar `limit`. Las coordenadas pueden ser aproximadas (por ejemplo, el centro de la localidad) cuando la fuente no sabe situar la dirección.
+`province` es el nombre de la provincia (o de Ceuta o Melilla) según los dos primeros dígitos del código postal; `null` si no es válido.
+
+`meta.total` cuenta las empresas que cumplen los filtros de zona y categoría, antes de aplicar `limit`. Las coordenadas pueden ser aproximadas (por ejemplo, el centro de la localidad) cuando la fuente no sabe situar la dirección.
+
+#### Ciberseguridad
+
+> **Es una inferencia, no un dato.** Qué empresa protege a cada negocio no es información pública. La API solo puede deducirlo de las huellas que algunos servicios dejan en el DNS, así que **no ver nada no significa que no tenga nada contratado**: antivirus, cortafuegos, copias de seguridad, auditorías, consultoras o un servicio gestionado no se pueden detectar desde fuera.
+
+Se consultan **únicamente registros DNS públicos** del dominio de la web y del dominio del email si es propio (no Gmail, Hotmail, etc.). No se hace ninguna petición ni escaneo contra los servidores de las empresas.
+
+| `type` | Registros | Servicios reconocidos |
+|---|---|---|
+| `email_security` | MX e `include` de SPF | Proofpoint, Mimecast, Barracuda, Sophos, Trend Micro, Cisco, Fortinet, Hornetsecurity, Symantec (Broadcom), Forcepoint, Trellix, Check Point, AppRiver |
+| `web_protection` | NS del dominio y CNAME de la web | Cloudflare, Imperva, Akamai, Sucuri, F5, Radware |
+| `dmarc_monitoring` | Destinatarios `rua` y `ruf` de `_dmarc` | dmarcian, Valimail, Agari, Proofpoint, Red Sift OnDMARC, EasyDMARC, DMARC Analyzer, PowerDMARC, Sendmarc, URIports, Postmark, Cloudflare |
+
+El correo y el alojamiento corrientes (Google Workspace, Microsoft 365, hosting) no cuentan. Las firmas están en [`src/domain/cybersecurity-signatures.ts`](src/domain/cybersecurity-signatures.ts).
+
+| `status` | Significado |
+|---|---|
+| `detected` | Al menos un servicio, listado en `providers` con el registro que lo demuestra (`evidence`). |
+| `not_detected` | Todas las consultas han respondido y ninguna muestra un servicio conocido. |
+| `unknown` | No se ha podido comprobar: alguna consulta ha fallado o no ha respondido a tiempo, o la empresa no tiene dominio propio (su web está en Wix, Google Sites, un portal educativo… y su email es genérico). |
+
+Cómo interpretarlo:
+
+- En cadenas y franquicias, el dominio es el de la matriz: el servicio es el de la marca, no necesariamente el de ese local.
+- Una huella indica que el dominio apunta a ese proveedor, no qué plan tiene contratado ni si está bien configurado. En particular, **Cloudflare** detectado solo por NS puede ser un uso gratuito como gestor de DNS, sin protección activada.
+- Un servicio de DMARC vigila la suplantación del correo; no equivale a tener protegida la empresa.
+
+La primera petición hace unas consultas por empresa y con 300 tarda unos segundos. Esta fase tiene un máximo de 12 segundos sin zona y de 5 con zona: lo que falte sale como `unknown` y se completa en segundo plano, así que repetir la petición lo muestra. Muchas zonas nuevas seguidas comparten las mismas consultas simultáneas y dejan más `unknown`. Las respuestas se guardan en memoria 24 horas y los fallos, 5 minutos. `CACHE_TTL_SECONDS=0` desactiva esta caché.
 
 ### `GET /api/v1/categories`
 
@@ -674,13 +733,14 @@ Arquitectura hexagonal (puertos y adaptadores): las dependencias apuntan siempre
              HTTP (Express)                         Servicios externos
         ┌──────────────────────┐            ┌───────────────────────────────┐
         │ rutas · controladores│            │ Overture  Overpass  Geoapify  │
-        │ validación · errores │            │ Google  Nominatim  Wikidata   │
+        │ validación · errores │            │ Google Nominatim Wikidata DNS │
         └──────────┬───────────┘            └───────────────▲───────────────┘
                    │ adaptador de entrada                   │ adaptadores de salida
         ┌──────────▼────────────────────────────────────────┴───────────────┐
         │ application                                                       │
         │   casos de uso: FindNearbyBusinesses, ListCategories              │
         │   puertos: BusinessProvider, Geocoder, EmployeeDataProvider, Cache│
+        │            CompanyDirectory, CybersecurityInspector               │
         │        ┌───────────────────────────────────────────────┐          │
         │        │ domain: Business, Coordinates, Category,      │          │
         │        │         errores de dominio (sin dependencias) │          │
@@ -697,6 +757,7 @@ src/
   infrastructure/
     providers/            overture/, overpass/, geoapify/, google-places/, nominatim/, wikidata/
     cache/                caché en memoria
+    dns/                  detección de servicios de ciberseguridad por DNS
     http/                 app, rutas, controladores, esquemas, middlewares, OpenAPI
     config/               variables de entorno validadas
     logging/
@@ -763,6 +824,7 @@ Comprueba que el archivo se llama exactamente `.env`, que está en la carpeta de
 - **Clientes potenciales:** la puntuación es orientativa. "Sin web" significa que la fuente no tiene ninguna registrada, así que conviene comprobarlo antes de contactar. La detección de cadenas puede dejar pasar alguna o marcar un negocio independiente con un nombre común, y el filtro por provincia no detecta fichas mal ubicadas dentro de la misma. Con Geoapify solo se puntúan los `GEOAPIFY_MAX_RESULTS` negocios más cercanos (100 por defecto) y con Google Places los 20 más cercanos, que además no aporta email ni marca.
 
 - **Overture:** Agrega fuentes muy diversas, así que contiene duplicados, negocios que ya no existen y direcciones que no coinciden con las coordenadas. Pocos registros identifican la cadena en Wikidata (alrededor del 2 % en Madrid), por lo que el número de empleados casi nunca está disponible. Los datos son tan recientes como tu última descarga.
+- **Ciberseguridad** (`/api/v1/national`): se infiere del DNS público y solo ve algunos tipos de servicio. `not_detected` no significa que la empresa no esté protegida. Ver [cómo se detecta](#ciberseguridad). El servidor necesita poder hacer consultas DNS salientes.
 - La información de OpenStreetMap la mantienen voluntarios y puede estar incompleta o desactualizada. Solo se incluyen elementos con nombre.
 - Casi ningún negocio pequeño publica su número de empleados.
 - En negocios dibujados como edificio o recinto, la distancia se mide a su centro.

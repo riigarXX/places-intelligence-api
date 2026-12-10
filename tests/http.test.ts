@@ -30,6 +30,8 @@ function setup({ maxRequests = 1000, apiKeys = [] as string[], logger = createLo
       }),
       listNationalCompanies: new ListNationalCompanies({
         companyDirectory: { attribution: 'Overture', find: async () => ({ total: 0, companies: [] }) },
+        cybersecurityInspector: { inspect: async () => [] },
+        geocoder: { geocode: doubles.geocode },
       }),
       listCategories: new ListCategories(),
     },
@@ -463,6 +465,9 @@ describe('otras rutas', () => {
     expect(
       response.body.paths['/api/v1/leads'].get.parameters.map((parameter: { name: string }) => parameter.name),
     ).toEqual(['lat', 'lng', 'address', 'radius', 'category', 'limit', 'minScore']);
+    expect(
+      response.body.paths['/api/v1/national'].get.parameters.map((parameter: { name: string }) => parameter.name),
+    ).toEqual(['bbox', 'lat', 'lng', 'address', 'radius', 'category', 'limit']);
     const parameters = response.body.paths['/api/v1/businesses/nearby'].get.parameters;
     expect(parameters.map((parameter: { name: string }) => parameter.name)).toEqual([
       'lat', 'lng', 'address', 'radius', 'category', 'hasWebsite', 'limit',

@@ -33,7 +33,8 @@ export const rowSchema = z.object({
 
 type Row = z.infer<typeof rowSchema>;
 
-const DISTANCE_SQL = `2 * 6371000 * asin(least(1, sqrt(
+/** Metros entre cada fila y el punto `$lat`, `$lng`. */
+export const DISTANCE_SQL = `2 * 6371000 * asin(least(1, sqrt(
   pow(sin(radians(lat - $lat) / 2), 2) +
   cos(radians($lat)) * cos(radians(lat)) * pow(sin(radians(lng - $lng) / 2), 2)
 )))`;

@@ -3,6 +3,13 @@ export interface Coordinates {
   lng: number;
 }
 
+export interface BoundingBox {
+  minLng: number;
+  minLat: number;
+  maxLng: number;
+  maxLat: number;
+}
+
 const EARTH_RADIUS_METERS = 6_371_000;
 
 export function distanceInMeters(from: Coordinates, to: Coordinates): number {

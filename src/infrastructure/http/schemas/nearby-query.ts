@@ -1,7 +1,8 @@
 import { CATEGORY_IDS } from '../../../domain/category.js';
 import type { FindLeadsInput } from '../../../application/use-cases/find-leads.js';
 import type { FindNearbyBusinessesInput } from '../../../application/use-cases/find-nearby-businesses.js';
-import { MAX_COMPANIES, type CompanyQuery } from '../../../application/ports/company-directory.js';
+import type { ListNationalCompaniesInput } from '../../../application/use-cases/list-national-companies.js';
+import { MAX_COMPANIES } from '../../../application/ports/company-directory.js';
 import type { LocationInput } from '../../../application/use-cases/resolve-location.js';
 import type { FieldError } from '../error-catalog.js';
 import { HttpError } from '../http-errors.js';
@@ -126,18 +127,73 @@ export const leadsQuerySchema = z
   })
   .superRefine(checkLocation);
 
-export const nationalQuerySchema = z.strictObject({
-  category: searchFields.category,
-  limit: numeric(integerBetween(NATIONAL_LIMIT.min, NATIONAL_LIMIT.max))
-    .default(NATIONAL_LIMIT.default)
-    .openapi({
-      type: 'integer',
-      minimum: NATIONAL_LIMIT.min,
-      maximum: NATIONAL_LIMIT.max,
-      default: NATIONAL_LIMIT.default,
-      description: 'Número máximo de empresas.',
-    }),
-});
+const BBOX_MESSAGE =
+  'Debe ser "minLng,minLat,maxLng,maxLat", con longitudes entre -180 y 180, latitudes entre -90 y 90 y cada mínimo menor que su máximo.';
+
+const bboxField = z
+  .string({ error: BBOX_MESSAGE })
+  .transform((value, context) => {
+    const parts = value.split(',').map((part) => part.trim());
+    const [minLng = NaN, minLat = NaN, maxLng = NaN, maxLat = NaN] = parts.map(Number);
+    const valid =
+      parts.length === 4 &&
+      parts.every((part) => DECIMAL.test(part)) &&
+      minLng >= -180 && minLng < maxLng && maxLng <= 180 &&
+      minLat >= -90 && minLat < maxLat && maxLat <= 90;
+    if (!valid) {
+      context.addIssue({ code: 'custom', message: BBOX_MESSAGE });
+      return z.NEVER;
+    }
+    return { minLng, minLat, maxLng, maxLat };
+  })
+  .optional()
+  .openapi({
+    type: 'string',
+    example: '-3.72,40.41,-3.69,40.43',
+    description:
+      'Rectángulo `minLng,minLat,maxLng,maxLat`, por ejemplo la parte visible de un mapa. No se combina con `lat`, `lng`, `address` ni `radius`.',
+  });
+
+export const nationalQuerySchema = z
+  .strictObject({
+    bbox: bboxField,
+    lat: searchFields.lat,
+    lng: searchFields.lng,
+    address: searchFields.address,
+    // Sin `.default()`: hay que distinguir si se ha enviado.
+    radius: numeric(integerBetween(RADIUS.min, RADIUS.max))
+      .optional()
+      .openapi({
+        type: 'integer',
+        minimum: RADIUS.min,
+        maximum: RADIUS.max,
+        default: RADIUS.default,
+        description: 'Radio en metros alrededor de `lat` y `lng`, o de `address`.',
+      }),
+    category: searchFields.category,
+    limit: numeric(integerBetween(NATIONAL_LIMIT.min, NATIONAL_LIMIT.max))
+      .default(NATIONAL_LIMIT.default)
+      .openapi({
+        type: 'integer',
+        minimum: NATIONAL_LIMIT.min,
+        maximum: NATIONAL_LIMIT.max,
+        default: NATIONAL_LIMIT.default,
+        description: 'Número máximo de empresas.',
+      }),
+  })
+  .superRefine((query, context) => {
+    checkLocation(query, context);
+    const hasPoint = query.lat !== undefined || query.lng !== undefined || query.address !== undefined;
+    if (query.bbox && (hasPoint || query.radius !== undefined)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['bbox'],
+        message: 'Usa "bbox" o bien un punto ("lat" y "lng", o "address") con "radius", pero no ambos.',
+      });
+    } else if (query.radius !== undefined && !hasPoint) {
+      context.addIssue({ code: 'custom', path: ['radius'], message: 'Requiere "lat" y "lng", o bien "address".' });
+    }
+  });
 
 function parse<T>(schema: z.ZodType<T>, query: unknown): T {
   const parsed = schema.safeParse(query);
@@ -169,6 +225,10 @@ export function parseLeadsQuery(query: unknown): FindLeadsInput {
   return { location: toLocation(data), radiusMeters: radius, category, minScore, limit };
 }
 
-export function parseNationalQuery(query: unknown): CompanyQuery {
-  return parse(nationalQuerySchema, query);
+export function parseNationalQuery(query: unknown): ListNationalCompaniesInput {
+  const data = parse(nationalQuerySchema, query);
+  const { bbox, radius = RADIUS.default, category, limit } = data;
+  const location = toLocation(data);
+  const zone = bbox ? { bbox } : location && { location, radiusMeters: radius };
+  return { category, limit, zone };
 }
